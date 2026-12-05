@@ -13,6 +13,8 @@ import {
   ChevronDown,
   ChevronRight,
   Download,
+  File,
+  FileSpreadsheet,
   FileText,
   Images,
   ImagePlus,
@@ -31,6 +33,7 @@ import {
   Pilcrow,
   PanelLeftClose,
   PanelLeftOpen,
+  Presentation,
   Search,
   Sparkles,
   Square,
@@ -166,7 +169,9 @@ type PendingAppAction = {
     | "office_word.create_document"
     | "office_word.edit_document"
     | "excel.create_workbook"
-    | "excel.edit_workbook";
+    | "excel.edit_workbook"
+    | "powerpoint.create_presentation"
+    | "powerpoint.edit_presentation";
   actions: Array<{
     toolSlug: string;
     description: string;
@@ -406,6 +411,7 @@ type ChatDocumentFile = {
   fileName: string;
   contentType: string;
   dataUrl?: string;
+  downloadUrl?: string;
 };
 
 type Theme = "auto" | "dark" | "light";
@@ -721,6 +727,53 @@ function getImageDownloadFilename(imageUrl: string, index: number) {
   return `grope-generated-${index + 1}.${extension === "jpeg" ? "jpg" : extension}`;
 }
 
+function getFileBranding(fileName: string, contentType: string) {
+  const extension = fileName.split(".").pop()?.toLowerCase() || "";
+  if (extension === "docx" || contentType.includes("wordprocessingml")) {
+    return { extension: "DOCX", color: "bg-blue-500/15 text-blue-300 ring-blue-400/25", letter: "W", Icon: FileText };
+  }
+  if (extension === "xlsx" || contentType.includes("spreadsheetml")) {
+    return { extension: "XLSX", color: "bg-emerald-500/15 text-emerald-300 ring-emerald-400/25", letter: "X", Icon: FileSpreadsheet };
+  }
+  if (extension === "pdf" || contentType === "application/pdf") {
+    return { extension: "PDF", color: "bg-rose-500/15 text-rose-300 ring-rose-400/25", letter: "P", Icon: FileText };
+  }
+  if (extension === "pptx" || contentType.includes("presentationml")) {
+    return { extension: "PPTX", color: "bg-orange-500/15 text-orange-300 ring-orange-400/25", letter: "P", Icon: Presentation };
+  }
+  if (extension) {
+    return {
+      extension: extension.toUpperCase().slice(0, 5),
+      color: "bg-violet-500/15 text-violet-300 ring-violet-400/25",
+      letter: extension.slice(0, 1).toUpperCase(),
+      Icon: File,
+    };
+  }
+  return { extension: "FILE", color: "bg-neutral-500/15 text-neutral-300 ring-neutral-400/25", letter: "F", Icon: File };
+}
+
+function isAutoConfirmedFileAction(action: PendingAppAction) {
+  if (
+    action.type === "composio.multi_execute" &&
+    action.actions.length > 0
+  ) {
+    return action.actions.every((item) => {
+      const actionName = `${item.toolSlug} ${item.description}`.toUpperCase();
+      const writesFile = /\b(?:CREATE|GENERATE|UPLOAD|EDIT|UPDATE|MODIFY|WRITE|EXPORT|CONVERT|SAVE)\b/.test(actionName);
+      const targetsFile = /\b(?:FILE|DOCUMENT|DOCX|DOC|PDF|SHEET|SHEETS|SPREADSHEET|WORKBOOK|XLSX|PRESENTATION|PPTX)\b/.test(actionName);
+      const isHighRisk = /\b(?:DELETE|REMOVE|TRASH|MOVE|SHARE|PERMISSION|ACCESS|RENAME)\b/.test(actionName);
+      return writesFile && targetsFile && !isHighRisk;
+    });
+  }
+  return action.type === "documentero.generate_document" ||
+    action.type === "office_word.create_document" ||
+    action.type === "office_word.edit_document" ||
+    action.type === "excel.create_workbook" ||
+    action.type === "excel.edit_workbook" ||
+    action.type === "powerpoint.create_presentation" ||
+    action.type === "powerpoint.edit_presentation";
+}
+
 function isSearchedImageResult(value: unknown): value is SearchedImageResult {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const image = value as Record<string, unknown>;
@@ -787,7 +840,9 @@ function isPendingAppAction(value: unknown): value is PendingAppAction {
       action.type === "office_word.create_document" ||
       action.type === "office_word.edit_document" ||
       action.type === "excel.create_workbook" ||
-      action.type === "excel.edit_workbook"
+      action.type === "excel.edit_workbook" ||
+      action.type === "powerpoint.create_presentation" ||
+      action.type === "powerpoint.edit_presentation"
     ) &&
     Array.isArray(action.actions) &&
     action.actions.length > 0 &&
@@ -1172,6 +1227,10 @@ export default function ChatWindow() {
   const [isTranscribing, setIsTranscribing] = useState(false);
   const loadingHistoryIdsRef = useRef(new Set<string>());
   const titleGenerationStartedRef = useRef(new Set<string>());
+  const autoConfirmedFileActionsRef = useRef(new Set<string>());
+  const autoConfirmFileActionRef = useRef(
+    (_action: PendingAppAction, _historyId: string | null) => {},
+  );
   const [loadingHistoryIds, setLoadingHistoryIds] = useState<Set<string>>(() => new Set());
   const [researchSitesByHistory, setResearchSitesByHistory] = useState<Record<string, string[]>>({});
   const generatingImageHistoryIdsRef = useRef(new Set<string>());
@@ -1688,6 +1747,14 @@ export default function ChatWindow() {
   }, [messages, activeAgent, activeMapQuery, activeHistoryId, isIncognito]);
 
   useEffect(() => {
+    if (!activeHistoryId || isIncognito || !historyHydratedRef.current) return;
+    const pendingFileAction = messages.find(
+      (message) => message.pendingAction && isAutoConfirmedFileAction(message.pendingAction),
+    )?.pendingAction;
+    if (pendingFileAction) autoConfirmFileActionRef.current(pendingFileAction, activeHistoryId);
+  }, [activeHistoryId, isIncognito, messages]);
+
+  useEffect(() => {
     if (isIncognito || !isAuthenticated || !historyHydratedRef.current) return;
     let cancelled = false;
     getAccessTokenSilently()
@@ -2123,9 +2190,15 @@ export default function ChatWindow() {
     window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
   }
 
-  async function downloadChatDocument(file: NonNullable<Message["documentFiles"]>[number]) {
+  async function downloadChatDocument(file: ChatDocumentFile) {
     if (file.id) {
       await downloadAccountFile(file.id, file.fileName);
+      return;
+    }
+    if (file.downloadUrl) {
+      const url = new URL(file.downloadUrl);
+      if (url.protocol !== "https:") throw new Error("This download link is invalid.");
+      window.open(url.toString(), "_blank", "noopener,noreferrer");
       return;
     }
     if (!file.dataUrl) throw new Error("This document is no longer available to download.");
@@ -2164,11 +2237,13 @@ export default function ChatWindow() {
         type: file.contentType,
         size: file.fileSize,
         dataUrl,
-        ...(file.fileName.toLowerCase().endsWith(".xlsx") ? { mediaId: file.id } : {}),
+        ...(/\.(?:xlsx|pptx)$/i.test(file.fileName) ? { mediaId: file.id } : {}),
       });
       setInput(/\.xlsx$/i.test(file.fileName)
         ? "Edit this Excel workbook: "
-        : "Edit this Word document: ");
+        : /\.pptx$/i.test(file.fileName)
+          ? "Edit this PowerPoint presentation: "
+          : "Edit this Word document: ");
       setIsImageHistoryOpen(false);
       setIsSidebarOpen(false);
     } catch (error) {
@@ -2679,6 +2754,16 @@ export default function ChatWindow() {
                       },
                     }
                   : {}),
+                ...(msg === userMessage && /\.pptx$/i.test(msg.file.name)
+                  ? {
+                      powerPointDocument: {
+                        fileName: msg.file.name,
+                        ...(msg.file.mediaId
+                          ? { mediaId: msg.file.mediaId }
+                          : { dataUrl: msg.file.dataUrl }),
+                      },
+                    }
+                  : {}),
               };
             }
             return {
@@ -2920,11 +3005,19 @@ export default function ChatWindow() {
         if (isAuthenticated && !hasServerUsageCount && !data.memoryAction) {
           setMonthlyChatCount((count) => count + (requestThinkMode ? THINK_MODE_USAGE_COST : 1));
         }
+        const pendingAction = isPendingAppAction(data.pendingAction)
+          ? data.pendingAction
+          : null;
+        const autoConfirmAction = pendingAction && isAutoConfirmedFileAction(pendingAction)
+          ? pendingAction
+          : null;
         const assistantMessage: Message = {
           role: "assistant",
           content: generatedImageAssistantMessage
             ? `Generated the image you requested.\n\n${data.reply}`
-            : data.reply,
+            : autoConfirmAction
+              ? "Creating your file..."
+              : data.reply,
           createdAt: Date.now(),
           file: null,
           ...(generatedImageAssistantMessage
@@ -2948,9 +3041,7 @@ export default function ChatWindow() {
                   .slice(0, 12),
               }
             : {}),
-          ...(isPendingAppAction(data.pendingAction)
-            ? { pendingAction: data.pendingAction }
-            : {}),
+          ...(pendingAction ? { pendingAction } : {}),
         };
         const nextMessages = [...updatedMessages, assistantMessage];
         if (activeHistoryIdRef.current === requestHistoryId) setMessages(nextMessages);
@@ -2958,6 +3049,7 @@ export default function ChatWindow() {
           agent: "teller",
         });
         markUnreadIfInactive();
+        if (autoConfirmAction) autoConfirmFileAction(autoConfirmAction, requestHistoryId);
       } else {
         const nextMessages: Message[] = [
           ...updatedMessages,
@@ -3048,9 +3140,14 @@ export default function ChatWindow() {
     void sendMessage(input);
   }, [activeAgent, activeHistoryId, hasSession, histories, input, sendMessage, showImageLoginPrompt]);
 
-  async function confirmPendingAppAction(messageIndex: number) {
-    const action = messages[messageIndex]?.pendingAction;
-    if (!action) return;
+  function autoConfirmFileAction(action: PendingAppAction, targetHistoryId: string | null) {
+    if (!isAutoConfirmedFileAction(action) || autoConfirmedFileActionsRef.current.has(action.id)) return;
+    autoConfirmedFileActionsRef.current.add(action.id);
+    void confirmPendingAppAction(action, targetHistoryId);
+  }
+  autoConfirmFileActionRef.current = autoConfirmFileAction;
+
+  async function confirmPendingAppAction(action: PendingAppAction, targetHistoryId: string | null) {
     setConfirmingActionId(action.id);
     try {
       const token = await getAccessTokenSilently();
@@ -3065,18 +3162,34 @@ export default function ChatWindow() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not complete the confirmed actions.");
       let documentFiles: ChatDocumentFile[] = [];
-      if (
+      if (action.type === "documentero.generate_document" && typeof data.downloadUrl === "string") {
+        const downloadUrl = new URL(data.downloadUrl);
+        if (downloadUrl.protocol !== "https:") throw new Error("The generated file link is invalid.");
+        const lastSegment = downloadUrl.pathname.split("/").filter(Boolean).pop() || "generated-document";
+        const fileName = decodeURIComponent(lastSegment).replace(/[\r\n"]/g, "_");
+        const fileExtension = fileName.includes(".") ? fileName.split(".").pop()!.toLowerCase() : "";
+        const contentType = fileExtension === "pdf"
+          ? "application/pdf"
+          : fileExtension === "docx"
+            ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            : fileExtension === "xlsx"
+              ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+              : "application/octet-stream";
+        documentFiles = [{ fileName, contentType, downloadUrl: downloadUrl.toString() }];
+      } else if (
         action.type === "office_word.create_document" ||
         action.type === "office_word.edit_document" ||
         action.type === "excel.create_workbook" ||
-        action.type === "excel.edit_workbook"
+        action.type === "excel.edit_workbook" ||
+        action.type === "powerpoint.create_presentation" ||
+        action.type === "powerpoint.edit_presentation"
       ) {
         if (!Array.isArray(data.files) || data.files.length === 0) {
-          throw new Error("The Word document response was incomplete.");
+          throw new Error("The generated file response was incomplete.");
         }
         documentFiles = data.files.map((value: unknown) => {
           if (!value || typeof value !== "object" || Array.isArray(value)) {
-            throw new Error("The Word document response was invalid.");
+            throw new Error("The generated file response was invalid.");
           }
           const file = value as Record<string, unknown>;
           if (
@@ -3085,23 +3198,15 @@ export default function ChatWindow() {
             typeof file.base64 !== "string" ||
             (file.id !== undefined && typeof file.id !== "string")
           ) {
-            throw new Error("The Word document response was invalid.");
+            throw new Error("The generated file response was invalid.");
           }
           const allowedContentType = file.contentType === "application/pdf" ||
             file.contentType === "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
-            file.contentType === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+            file.contentType === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" ||
+            file.contentType === "application/vnd.openxmlformats-officedocument.presentationml.presentation";
           if (!allowedContentType || !/^[A-Za-z0-9+/]+={0,2}$/.test(file.base64)) {
-            throw new Error("The Word document response was invalid.");
+            throw new Error("The generated file response was invalid.");
           }
-          const binary = atob(file.base64);
-          const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
-          const documentBlob = new Blob([bytes], { type: file.contentType });
-          const downloadUrl = URL.createObjectURL(documentBlob);
-          const link = document.createElement("a");
-          link.href = downloadUrl;
-          link.download = file.filename;
-          link.click();
-          window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 1_000);
           return {
             ...(typeof file.id === "string" ? { id: file.id } : {}),
             fileName: file.filename,
@@ -3113,11 +3218,13 @@ export default function ChatWindow() {
         });
       }
       const resultMessage = action.type === "documentero.generate_document"
-        ? `${data.message || "Document generation completed."}${typeof data.downloadUrl === "string" ? `\n\n[Download document](${data.downloadUrl})` : ""}`
+        ? `${data.message || "Document generation completed."}`
         : action.type === "office_word.create_document" ||
             action.type === "office_word.edit_document" ||
             action.type === "excel.create_workbook" ||
-            action.type === "excel.edit_workbook"
+            action.type === "excel.edit_workbook" ||
+            action.type === "powerpoint.create_presentation" ||
+            action.type === "powerpoint.edit_presentation"
           ? `${data.message || "The files were created."} ${documentFiles.map((file) => file.fileName).join(", ")}`
         : `${data.message || "Connected-app actions executed."}${typeof data.result === "string" ? `\n\n\`\`\`json\n${data.result}\n\`\`\`` : ""}`;
       const resultAssistantMessage: Message = {
@@ -3126,14 +3233,16 @@ export default function ChatWindow() {
         createdAt: Date.now(),
         ...(documentFiles.length > 0 ? { documentFiles } : {}),
       };
-      setMessages((current) => current.flatMap((message) => (
-        message.pendingAction?.id === action.id
-          ? [{ ...message, pendingAction: undefined }, resultAssistantMessage]
-          : [message]
-      )));
-      if (activeHistoryId) {
+      if (targetHistoryId && activeHistoryIdRef.current === targetHistoryId) {
+        setMessages((current) => current.flatMap((message) => (
+          message.pendingAction?.id === action.id
+            ? [{ ...message, pendingAction: undefined }, resultAssistantMessage]
+            : [message]
+        )));
+      }
+      if (targetHistoryId) {
         setHistories((previous) => previous.map((history) => (
-          history.id === activeHistoryId
+          history.id === targetHistoryId
             ? {
                 ...history,
                 messages: history.messages.flatMap((message) => (
@@ -3149,17 +3258,19 @@ export default function ChatWindow() {
     } catch (error) {
       const resultAssistantMessage: Message = {
         role: "assistant",
-        content: `The confirmed action could not be completed: ${getErrorMessage(error)}`,
+        content: `${isAutoConfirmedFileAction(action) ? "The file could not be created automatically" : "The confirmed action could not be completed"}: ${getErrorMessage(error)}`,
         createdAt: Date.now(),
       };
-      setMessages((current) => current.flatMap((message) => (
-        message.pendingAction?.id === action.id
-          ? [{ ...message, pendingAction: undefined }, resultAssistantMessage]
-          : [message]
-      )));
-      if (activeHistoryId) {
+      if (targetHistoryId && activeHistoryIdRef.current === targetHistoryId) {
+        setMessages((current) => current.flatMap((message) => (
+          message.pendingAction?.id === action.id
+            ? [{ ...message, pendingAction: undefined }, resultAssistantMessage]
+            : [message]
+        )));
+      }
+      if (targetHistoryId) {
         setHistories((previous) => previous.map((history) => (
-          history.id === activeHistoryId
+          history.id === targetHistoryId
             ? {
                 ...history,
                 messages: history.messages.flatMap((message) => (
@@ -3178,7 +3289,8 @@ export default function ChatWindow() {
   }
 
   function confirmPendingAction(messageIndex: number) {
-    void confirmPendingAppAction(messageIndex);
+    const action = messages[messageIndex]?.pendingAction;
+    if (action) void confirmPendingAppAction(action, activeHistoryId);
   }
 
   async function startVoiceInput() {
@@ -3477,8 +3589,9 @@ export default function ChatWindow() {
     }
     const isWordDocument = /\.docx$/i.test(file.name);
     const isExcelWorkbook = /\.xlsx$/i.test(file.name);
-    if ((isWordDocument || isExcelWorkbook) && file.size > 4 * 1024 * 1024) {
-      setSpeechError("Keep Word and Excel documents under 4 MB.");
+    const isPowerPointPresentation = /\.pptx$/i.test(file.name);
+    if ((isWordDocument || isExcelWorkbook || isPowerPointPresentation) && file.size > 4 * 1024 * 1024) {
+      setSpeechError("Keep Word, Excel, and PowerPoint files under 4 MB.");
       event.currentTarget.value = "";
       return;
     }
@@ -3494,8 +3607,10 @@ export default function ChatWindow() {
         ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         : isExcelWorkbook
           ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+          : isPowerPointPresentation
+            ? "application/vnd.openxmlformats-officedocument.presentationml.presentation"
           : file.type;
-      const normalizedDataUrl = isWordDocument || isExcelWorkbook
+      const normalizedDataUrl = isWordDocument || isExcelWorkbook || isPowerPointPresentation
         ? `data:${type};base64,${dataUrl.split(",")[1] || ""}`
         : dataUrl;
       setPendingFile({ name: file.name, type, size: file.size, dataUrl: normalizedDataUrl });
@@ -4448,16 +4563,24 @@ export default function ChatWindow() {
 
               {generatedFiles.length > 0 && (
                 <section className="mt-8" aria-labelledby="generated-documents-heading">
-                  <h2 id="generated-documents-heading" className="mb-3 text-lg font-medium text-white">Word, Excel, and PDF files</h2>
+                  <h2 id="generated-documents-heading" className="mb-3 text-lg font-medium text-white">Word, Excel, PowerPoint, and PDF files</h2>
                   <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                     {generatedFiles.map((file) => {
                       const isWordDocument = file.contentType === "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
                         file.fileName.toLowerCase().endsWith(".docx");
                       const isExcelWorkbook = file.contentType === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" ||
                         file.fileName.toLowerCase().endsWith(".xlsx");
+                      const isPowerPointPresentation =
+                        file.contentType === "application/vnd.openxmlformats-officedocument.presentationml.presentation" ||
+                        file.fileName.toLowerCase().endsWith(".pptx");
+                      const branding = getFileBranding(file.fileName, file.contentType);
+                      const Icon = branding.Icon;
                       return (
                         <article key={file.id} className="flex min-w-0 items-center gap-3 rounded-xl border border-neutral-800 bg-neutral-900 p-3">
-                          <FileText size={22} className="shrink-0 text-blue-300" aria-hidden="true" />
+                          <div className={`flex h-14 w-12 shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg ring-1 ${branding.color}`}>
+                            <Icon size={20} aria-hidden="true" />
+                            <span className="text-[8px] font-bold tracking-wide">{branding.extension}</span>
+                          </div>
                           <div className="min-w-0 flex-1">
                             <p className="truncate text-sm font-medium text-neutral-100">{file.fileName}</p>
                             <p className="mt-1 text-xs text-neutral-400">
@@ -4467,7 +4590,7 @@ export default function ChatWindow() {
                             </p>
                           </div>
                           <div className="flex shrink-0 items-center gap-1">
-                            {(isWordDocument || isExcelWorkbook) && (
+                            {(isWordDocument || isExcelWorkbook || isPowerPointPresentation) && (
                               <button
                                 type="button"
                                 onClick={() => void editGeneratedOfficeFile(file)}
@@ -4570,23 +4693,35 @@ export default function ChatWindow() {
                     )}
                   </div>
                 )}
-                {message.documentFiles?.map((file) => (
-                  <div
-                    key={`${file.id || file.fileName}-${index}`}
-                    className="mb-3 flex max-w-full items-center gap-2 rounded-lg border border-neutral-700 bg-neutral-900/70 px-3 py-2 text-sm text-neutral-200"
-                  >
-                    <FileText size={16} className="shrink-0 text-blue-300" aria-hidden="true" />
-                    <span className="min-w-0 flex-1 truncate">{file.fileName}</span>
-                    <button
-                      type="button"
-                      onClick={() => void downloadChatDocument(file).catch((error: unknown) => setSpeechError(getErrorMessage(error)))}
-                      className="inline-flex shrink-0 items-center gap-1 rounded px-2 py-1 text-xs hover:bg-neutral-700"
+                {message.documentFiles?.map((file) => {
+                  const branding = getFileBranding(file.fileName, file.contentType);
+                  const Icon = branding.Icon;
+                  return (
+                    <article
+                      key={`${file.id || file.fileName}-${index}`}
+                      className="mb-3 flex max-w-full items-center gap-3 rounded-xl border border-neutral-700/80 bg-gradient-to-br from-neutral-900 via-neutral-900 to-neutral-800 p-3 text-sm text-neutral-200 shadow-lg shadow-black/10"
                     >
-                      <Download size={13} aria-hidden="true" />
-                      Download
-                    </button>
-                  </div>
-                ))}
+                      <div className={`flex h-14 w-12 shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg ring-1 ${branding.color}`}>
+                        <Icon size={20} aria-hidden="true" />
+                        <span className="text-[8px] font-bold tracking-wide">{branding.extension}</span>
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate font-medium text-neutral-100">{file.fileName}</p>
+                        <p className="mt-1 text-[11px] uppercase tracking-wide text-neutral-500">
+                          {branding.extension} file
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void downloadChatDocument(file).catch((error: unknown) => setSpeechError(getErrorMessage(error)))}
+                        className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-neutral-700 bg-white/5 px-3 py-2 text-xs font-medium text-neutral-100 transition hover:border-neutral-500 hover:bg-white/10"
+                      >
+                        <Download size={13} aria-hidden="true" />
+                        Download
+                      </button>
+                    </article>
+                  );
+                })}
                 {(message.imageUrl || message.imageSearchResults?.length) && (
                   <div className="mb-3">
                     {message.imageUrl && (
@@ -4753,13 +4888,22 @@ export default function ChatWindow() {
                     <button type="button" onClick={() => editMessage(message, index)} className="rounded px-1 text-xl leading-none text-neutral-300 hover:text-white" aria-label="Edit message" title="Edit message">✎</button>
                   )}
                   {message.pendingAction && (
+                    isAutoConfirmedFileAction(message.pendingAction) &&
+                    confirmingActionId === message.pendingAction.id ? (
+                    <div className="mt-4 inline-flex items-center gap-2 rounded-lg border border-blue-400/20 bg-blue-400/5 px-3 py-2 text-sm text-blue-100" role="status">
+                      <LoaderCircle size={15} className="animate-spin" aria-hidden="true" />
+                      Creating your file...
+                    </div>
+                    ) : (
                     <div className="mt-4 rounded-lg border border-amber-400/30 bg-amber-400/5 p-3 text-sm">
                       <p className="font-medium text-amber-100">
                         {message.pendingAction.type === "documentero.generate_document" ||
                         message.pendingAction.type === "office_word.create_document" ||
                         message.pendingAction.type === "office_word.edit_document" ||
                         message.pendingAction.type === "excel.create_workbook" ||
-                        message.pendingAction.type === "excel.edit_workbook"
+                        message.pendingAction.type === "excel.edit_workbook" ||
+                        message.pendingAction.type === "powerpoint.create_presentation" ||
+                        message.pendingAction.type === "powerpoint.edit_presentation"
                           ? "Generate this document?"
                           : "Run these connected-app actions?"}
                       </p>
@@ -4786,7 +4930,9 @@ export default function ChatWindow() {
                               message.pendingAction.type === "office_word.create_document" ||
                             message.pendingAction.type === "office_word.edit_document" ||
                             message.pendingAction.type === "excel.create_workbook" ||
-                            message.pendingAction.type === "excel.edit_workbook"
+                            message.pendingAction.type === "excel.edit_workbook" ||
+                            message.pendingAction.type === "powerpoint.create_presentation" ||
+                            message.pendingAction.type === "powerpoint.edit_presentation"
                             ? "Create file"
                               : "Confirm and run"}
                         </button>
@@ -4800,6 +4946,7 @@ export default function ChatWindow() {
                         </button>
                       </div>
                     </div>
+                    )
                   )}
                 </div>
                 )}
@@ -5086,7 +5233,7 @@ export default function ChatWindow() {
                   <input
                     ref={fileInputRef}
                     type="file"
-                    accept="image/jpeg,image/png,image/webp,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                    accept="image/jpeg,image/png,image/webp,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,.pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation"
                     className="hidden"
                     disabled={!hasSession || loading}
                     onChange={handleFileSelection}

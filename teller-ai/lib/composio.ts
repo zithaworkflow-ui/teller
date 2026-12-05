@@ -67,11 +67,22 @@ export type ExcelPendingAction = {
   persistFileHistory: boolean;
 };
 
+export type PowerPointPendingAction = {
+  provider: "powerpoint";
+  toolName: "create_presentation" | "edit_presentation";
+  arguments: JsonRecord;
+  sourceMediaId?: string;
+  sourcePresentationBase64?: string;
+  historyId: string | null;
+  persistFileHistory: boolean;
+};
+
 export type PendingAppAction =
   | ComposioPendingAction
   | DocumenteroPendingAction
   | OfficeWordPendingAction
-  | ExcelPendingAction;
+  | ExcelPendingAction
+  | PowerPointPendingAction;
 
 export class ComposioError extends Error {
   status: number;

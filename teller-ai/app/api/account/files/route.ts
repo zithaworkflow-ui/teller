@@ -35,6 +35,6 @@ export async function GET(request: Request) {
     );
   } catch (error) {
     console.error("Chat file history API error:", error);
-    return NextResponse.json({ error: "Could not load your Word/PDF file history." }, { status: 500 });
+    return NextResponse.json({ error: "Could not load your document file history." }, { status: 500 });
   }
 }
