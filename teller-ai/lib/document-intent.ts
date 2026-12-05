@@ -1,5 +1,5 @@
 const DOCUMENT_ACTION =
-  /\b(?:create|generate|make|build|prepare|draft|write|save|export|convert|download)\b/i;
+  /\b(?:create|generate|make|build|prepare|draft|write|save|export|convert|download|edit|format|modify|revise|update)\b/i;
 const DOCUMENT_ARTIFACT =
   /\b(?:docx|pdf|xlsx|pptx|word\s+(?:document|file)|documents?|files?|reports?|resumes?|cv|business\s+plans?|proposals?|contracts?|invoices?|letters?|presentations?|spreadsheets?|templates?)\b/i;
 

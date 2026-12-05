@@ -13,6 +13,7 @@ import {
   ChevronDown,
   ChevronRight,
   Download,
+  FileText,
   Images,
   ImagePlus,
   Italic,
@@ -34,6 +35,7 @@ import {
   Sparkles,
   Square,
   Sun,
+  Trash2,
   Moon,
   Monitor,
   Type,
@@ -129,6 +131,7 @@ type Message = {
     dataUrl: string;
     storagePath?: string;
   } | null;
+  documentFiles?: ChatDocumentFile[];
 };
 
 type ChatResponsePayload = {
@@ -156,7 +159,11 @@ type AgentMode = "teller" | "maps" | "monday" | "code";
 
 type PendingAppAction = {
   id: string;
-  type: "composio.multi_execute" | "documentero.generate_document";
+  type:
+    | "composio.multi_execute"
+    | "documentero.generate_document"
+    | "office_word.create_document"
+    | "office_word.edit_document";
   actions: Array<{
     toolSlug: string;
     description: string;
@@ -380,6 +387,22 @@ type GeneratedImage = {
   historyId: string;
   createdAt: string;
   imageUrl: string;
+};
+
+type GeneratedFile = {
+  id: string;
+  historyId: string;
+  createdAt: string;
+  fileName: string;
+  contentType: string;
+  fileSize: number;
+};
+
+type ChatDocumentFile = {
+  id?: string;
+  fileName: string;
+  contentType: string;
+  dataUrl?: string;
 };
 
 type Theme = "auto" | "dark" | "light";
@@ -755,7 +778,12 @@ function isPendingAppAction(value: unknown): value is PendingAppAction {
   const action = value as Record<string, unknown>;
   return (
     typeof action.id === "string" &&
-    (action.type === "composio.multi_execute" || action.type === "documentero.generate_document") &&
+    (
+      action.type === "composio.multi_execute" ||
+      action.type === "documentero.generate_document" ||
+      action.type === "office_word.create_document" ||
+      action.type === "office_word.edit_document"
+    ) &&
     Array.isArray(action.actions) &&
     action.actions.length > 0 &&
     action.actions.every((item) => {
@@ -1188,10 +1216,15 @@ export default function ChatWindow() {
   const [isGeneratedImagesLoading, setIsGeneratedImagesLoading] = useState(false);
   const [generatedImagesHasMore, setGeneratedImagesHasMore] = useState(false);
   const [generatedImagesError, setGeneratedImagesError] = useState("");
+  const [generatedFiles, setGeneratedFiles] = useState<GeneratedFile[]>([]);
+  const [generatedFilesLoading, setGeneratedFilesLoading] = useState(false);
+  const [generatedFilesHasMore, setGeneratedFilesHasMore] = useState(false);
   const generatedImageUrlsRef = useRef(new Set<string>());
   const generatedImageOffsetRef = useRef(0);
   const generatedImageLoadingRef = useRef(false);
   const generatedImageRetryResetRef = useRef(true);
+  const generatedFileOffsetRef = useRef(0);
+  const generatedFileLoadingRef = useRef(false);
   const [pendingFile, setPendingFile] = useState<Message["file"] | null>(null);
   const [isImageTemplateLoading, setIsImageTemplateLoading] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
@@ -1990,6 +2023,36 @@ export default function ChatWindow() {
     }
   }, [getAccessTokenSilently, hasSession]);
 
+  const loadGeneratedFiles = useCallback(async (reset = false) => {
+    if (!hasSession || generatedFileLoadingRef.current) return;
+    generatedFileLoadingRef.current = true;
+    setGeneratedFilesLoading(true);
+    setGeneratedImagesError("");
+
+    try {
+      const token = await getAccessTokenSilently();
+      const offset = reset ? 0 : generatedFileOffsetRef.current;
+      const response = await fetch(`/api/account/files?offset=${offset}`, {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: "no-store",
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not load your files.");
+      if (!Array.isArray(data.files)) throw new Error("The file history response was invalid.");
+
+      setGeneratedFiles((previous) => (
+        reset ? data.files as GeneratedFile[] : [...previous, ...data.files as GeneratedFile[]]
+      ));
+      generatedFileOffsetRef.current = offset + data.files.length;
+      setGeneratedFilesHasMore(data.hasMore === true);
+    } catch (error) {
+      setGeneratedImagesError(getErrorMessage(error));
+    } finally {
+      generatedFileLoadingRef.current = false;
+      setGeneratedFilesLoading(false);
+    }
+  }, [getAccessTokenSilently, hasSession]);
+
   useEffect(() => {
     if (!isImageHistoryOpen || isAuthLoading || !isMounted) return;
     if (!isAuthenticated) {
@@ -1997,7 +2060,8 @@ export default function ChatWindow() {
       return;
     }
     void loadGeneratedImages(true);
-  }, [isAuthLoading, isAuthenticated, isImageHistoryOpen, isMounted, loadGeneratedImages]);
+    void loadGeneratedFiles(true);
+  }, [isAuthLoading, isAuthenticated, isImageHistoryOpen, isMounted, loadGeneratedFiles, loadGeneratedImages]);
 
   function openGeneratedImageHistory() {
     setIsImageHistoryOpen(true);
@@ -2034,6 +2098,90 @@ export default function ChatWindow() {
         setGeneratedImagesError(getErrorMessage(error));
       }
     })();
+  }
+
+  async function downloadAccountFile(fileId: string, fileName: string) {
+    const token = await getAccessTokenSilently();
+    const response = await fetch(`/api/account/files/${encodeURIComponent(fileId)}`, {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: "no-store",
+    });
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.error || "Could not download this file.");
+    }
+    const url = URL.createObjectURL(await response.blob());
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = fileName;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
+  }
+
+  async function downloadChatDocument(file: NonNullable<Message["documentFiles"]>[number]) {
+    if (file.id) {
+      await downloadAccountFile(file.id, file.fileName);
+      return;
+    }
+    if (!file.dataUrl) throw new Error("This document is no longer available to download.");
+    const binary = atob(file.dataUrl.split(",")[1] || "");
+    const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+    const url = URL.createObjectURL(new Blob([bytes], { type: file.contentType }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = file.fileName;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
+  }
+
+  async function editGeneratedWordFile(file: GeneratedFile) {
+    try {
+      const token = await getAccessTokenSilently();
+      const response = await fetch(`/api/account/files/${encodeURIComponent(file.id)}`, {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: "no-store",
+      });
+      if (!response.ok) throw new Error("Could not load this Word document.");
+      const blob = await response.blob();
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => typeof reader.result === "string"
+          ? resolve(reader.result)
+          : reject(new Error("The Word document could not be read."));
+        reader.onerror = () => reject(new Error("The Word document could not be read."));
+        reader.readAsDataURL(blob);
+      });
+      const history = histories.find((item) => item.id === file.historyId);
+      if (history) loadHistory(history.id);
+      else createNewChat("teller");
+      setPendingFile({
+        name: file.fileName,
+        type: file.contentType,
+        size: file.fileSize,
+        dataUrl,
+      });
+      setInput("Edit this Word document: ");
+      setIsImageHistoryOpen(false);
+      setIsSidebarOpen(false);
+    } catch (error) {
+      setGeneratedImagesError(getErrorMessage(error));
+    }
+  }
+
+  async function deleteAccountFile(file: GeneratedFile) {
+    if (!window.confirm(`Delete "${file.fileName}" from file history? This cannot be undone.`)) return;
+    try {
+      const token = await getAccessTokenSilently();
+      const response = await fetch(`/api/account/files/${encodeURIComponent(file.id)}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not delete this file.");
+      setGeneratedFiles((current) => current.filter((item) => item.id !== file.id));
+    } catch (error) {
+      setGeneratedImagesError(getErrorMessage(error));
+    }
   }
 
   function openTools() {
@@ -2496,6 +2644,8 @@ export default function ChatWindow() {
           thinkMode: requestThinkMode,
           generatedImageHandled,
           clarifyImageIntent,
+          historyId: requestHistoryId,
+          persistGeneratedFiles: isAuthenticated && !isIncognito,
           messages: chatMessages.map((msg, index) => {
             const isCurrentImage = msg === userMessage && msg.file?.type.startsWith("image/");
             if (msg.file) {
@@ -2503,6 +2653,14 @@ export default function ChatWindow() {
                 role: msg.role,
                 content: `${msg.content || ""}\n[Attachment: ${msg.file.name} (${msg.file.type}; ${msg.file.size} bytes)]`,
                 ...(isCurrentImage ? { imageUrl: msg.file.dataUrl } : {}),
+                ...(msg === userMessage && /\.docx$/i.test(msg.file.name)
+                  ? {
+                      officeWordDocument: {
+                        fileName: msg.file.name,
+                        dataUrl: msg.file.dataUrl,
+                      },
+                    }
+                  : {}),
               };
             }
             return {
@@ -2888,13 +3046,62 @@ export default function ChatWindow() {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not complete the confirmed actions.");
+      let documentFiles: ChatDocumentFile[] = [];
+      if (
+        action.type === "office_word.create_document" ||
+        action.type === "office_word.edit_document"
+      ) {
+        if (!Array.isArray(data.files) || data.files.length === 0) {
+          throw new Error("The Word document response was incomplete.");
+        }
+        documentFiles = data.files.map((value: unknown) => {
+          if (!value || typeof value !== "object" || Array.isArray(value)) {
+            throw new Error("The Word document response was invalid.");
+          }
+          const file = value as Record<string, unknown>;
+          if (
+            typeof file.filename !== "string" ||
+            typeof file.contentType !== "string" ||
+            typeof file.base64 !== "string" ||
+            (file.id !== undefined && typeof file.id !== "string")
+          ) {
+            throw new Error("The Word document response was invalid.");
+          }
+          const allowedContentType = file.contentType === "application/pdf" ||
+            file.contentType === "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+          if (!allowedContentType || !/^[A-Za-z0-9+/]+={0,2}$/.test(file.base64)) {
+            throw new Error("The Word document response was invalid.");
+          }
+          const binary = atob(file.base64);
+          const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+          const documentBlob = new Blob([bytes], { type: file.contentType });
+          const downloadUrl = URL.createObjectURL(documentBlob);
+          const link = document.createElement("a");
+          link.href = downloadUrl;
+          link.download = file.filename;
+          link.click();
+          window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 1_000);
+          return {
+            ...(typeof file.id === "string" ? { id: file.id } : {}),
+            fileName: file.filename,
+            contentType: file.contentType,
+            ...(typeof file.id === "string"
+              ? {}
+              : { dataUrl: `data:${file.contentType};base64,${file.base64}` }),
+          };
+        });
+      }
       const resultMessage = action.type === "documentero.generate_document"
         ? `${data.message || "Document generation completed."}${typeof data.downloadUrl === "string" ? `\n\n[Download document](${data.downloadUrl})` : ""}`
+        : action.type === "office_word.create_document" ||
+            action.type === "office_word.edit_document"
+          ? `${data.message || "The documents were created."} ${documentFiles.map((file) => file.fileName).join(", ")}`
         : `${data.message || "Connected-app actions executed."}${typeof data.result === "string" ? `\n\n\`\`\`json\n${data.result}\n\`\`\`` : ""}`;
       const resultAssistantMessage: Message = {
         role: "assistant",
         content: resultMessage,
         createdAt: Date.now(),
+        ...(documentFiles.length > 0 ? { documentFiles } : {}),
       };
       setMessages((current) => current.flatMap((message) => (
         message.pendingAction?.id === action.id
@@ -3245,6 +3452,12 @@ export default function ChatWindow() {
         return;
       }
     }
+    const isWordDocument = /\.docx$/i.test(file.name);
+    if (isWordDocument && file.size > 4 * 1024 * 1024) {
+      setSpeechError("Keep Word documents under 4 MB.");
+      event.currentTarget.value = "";
+      return;
+    }
 
     const reader = new FileReader();
     reader.onload = () => {
@@ -3253,7 +3466,13 @@ export default function ChatWindow() {
         setSpeechError("The selected file could not be read.");
         return;
       }
-      setPendingFile({ name: file.name, type: file.type, size: file.size, dataUrl });
+      const type = isWordDocument
+        ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        : file.type;
+      const normalizedDataUrl = isWordDocument
+        ? `data:${type};base64,${dataUrl.split(",")[1] || ""}`
+        : dataUrl;
+      setPendingFile({ name: file.name, type, size: file.size, dataUrl: normalizedDataUrl });
       setSpeechError("");
     };
     reader.onerror = () => setSpeechError("The selected file could not be read.");
@@ -4122,7 +4341,7 @@ export default function ChatWindow() {
               <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h1 id="generated-image-history-heading" className="text-2xl font-semibold text-white">File history</h1>
-                  <p className="mt-1 text-sm text-neutral-400">Images you have generated with Grope.</p>
+                  <p className="mt-1 text-sm text-neutral-400">Your generated images and saved Word/PDF documents.</p>
                 </div>
                 <button
                   type="button"
@@ -4144,26 +4363,31 @@ export default function ChatWindow() {
                   {hasSession && (
                     <button
                       type="button"
-                      onClick={() => void loadGeneratedImages(generatedImageRetryResetRef.current)}
-                      disabled={isGeneratedImagesLoading}
+                      onClick={() => {
+                        void loadGeneratedImages(generatedImageRetryResetRef.current);
+                        void loadGeneratedFiles(true);
+                      }}
+                      disabled={isGeneratedImagesLoading || generatedFilesLoading}
                       className="rounded-md border border-rose-300/30 px-3 py-1.5 font-medium text-rose-100 transition hover:bg-rose-900/40 disabled:opacity-50"
                     >
-                      {isGeneratedImagesLoading ? "Loading..." : "Retry"}
+                      {isGeneratedImagesLoading || generatedFilesLoading ? "Loading..." : "Retry"}
                     </button>
                   )}
                 </div>
               )}
 
-              {isGeneratedImagesLoading && generatedImages.length === 0 ? (
+              {isGeneratedImagesLoading && generatedImages.length === 0 && generatedFiles.length === 0 ? (
                 <div className="flex items-center justify-center gap-2 py-16 text-neutral-400" role="status">
                   <LoaderCircle size={20} className="animate-spin" aria-hidden="true" />
-                  Loading your images...
+                  Loading your file history...
                 </div>
-              ) : generatedImages.length === 0 && !generatedImagesError ? (
+              ) : generatedImages.length === 0 && generatedFiles.length === 0 && !generatedImagesError ? (
                 <p className="rounded-xl border border-dashed border-neutral-700 px-4 py-16 text-center text-neutral-400">
-                  No generated images yet. Images you create in chat will appear here.
+                  No files yet. Generated images and Word/PDF documents will appear here.
                 </p>
-              ) : (
+              ) : generatedImages.length > 0 ? (
+                <>
+                  <h2 className="mb-3 text-lg font-medium text-white">Images</h2>
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                   {generatedImages.map((image) => (
                     <article key={image.id} className="overflow-hidden rounded-xl border border-neutral-800 bg-neutral-900">
@@ -4193,6 +4417,71 @@ export default function ChatWindow() {
                     </article>
                   ))}
                 </div>
+                </>
+              ) : null}
+
+              {generatedFiles.length > 0 && (
+                <section className="mt-8" aria-labelledby="generated-documents-heading">
+                  <h2 id="generated-documents-heading" className="mb-3 text-lg font-medium text-white">Word and PDF documents</h2>
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                    {generatedFiles.map((file) => {
+                      const isWordDocument = file.contentType === "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
+                        file.fileName.toLowerCase().endsWith(".docx");
+                      return (
+                        <article key={file.id} className="flex min-w-0 items-center gap-3 rounded-xl border border-neutral-800 bg-neutral-900 p-3">
+                          <FileText size={22} className="shrink-0 text-blue-300" aria-hidden="true" />
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-medium text-neutral-100">{file.fileName}</p>
+                            <p className="mt-1 text-xs text-neutral-400">
+                              <time dateTime={file.createdAt}>{new Date(file.createdAt).toLocaleString()}</time>
+                              {" · "}
+                              {(file.fileSize / 1024).toFixed(0)} KB
+                            </p>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1">
+                            {isWordDocument && (
+                              <button
+                                type="button"
+                                onClick={() => void editGeneratedWordFile(file)}
+                                className="rounded px-2 py-1 text-xs text-neutral-200 hover:bg-neutral-800"
+                              >
+                                Edit
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => void downloadAccountFile(file.id, file.fileName).catch((error: unknown) => setGeneratedImagesError(getErrorMessage(error)))}
+                              className="rounded px-2 py-1 text-xs text-neutral-200 hover:bg-neutral-800"
+                            >
+                              Download
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void deleteAccountFile(file)}
+                              className="rounded p-1.5 text-neutral-400 hover:bg-rose-950/60 hover:text-rose-300"
+                              aria-label={`Delete ${file.fileName}`}
+                              title="Delete from file history"
+                            >
+                              <Trash2 size={15} aria-hidden="true" />
+                            </button>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                  {generatedFilesHasMore && (
+                    <div className="mt-5 text-center">
+                      <button
+                        type="button"
+                        onClick={() => void loadGeneratedFiles()}
+                        disabled={generatedFilesLoading}
+                        className="rounded-lg border border-neutral-700 px-5 py-2.5 text-sm text-neutral-200 transition hover:bg-neutral-800 disabled:opacity-50"
+                      >
+                        {generatedFilesLoading ? "Loading..." : "Load more documents"}
+                      </button>
+                    </div>
+                  )}
+                </section>
               )}
 
               {generatedImagesHasMore && (
@@ -4253,6 +4542,23 @@ export default function ChatWindow() {
                     )}
                   </div>
                 )}
+                {message.documentFiles?.map((file) => (
+                  <div
+                    key={`${file.id || file.fileName}-${index}`}
+                    className="mb-3 flex max-w-full items-center gap-2 rounded-lg border border-neutral-700 bg-neutral-900/70 px-3 py-2 text-sm text-neutral-200"
+                  >
+                    <FileText size={16} className="shrink-0 text-blue-300" aria-hidden="true" />
+                    <span className="min-w-0 flex-1 truncate">{file.fileName}</span>
+                    <button
+                      type="button"
+                      onClick={() => void downloadChatDocument(file).catch((error: unknown) => setSpeechError(getErrorMessage(error)))}
+                      className="inline-flex shrink-0 items-center gap-1 rounded px-2 py-1 text-xs hover:bg-neutral-700"
+                    >
+                      <Download size={13} aria-hidden="true" />
+                      Download
+                    </button>
+                  </div>
+                ))}
                 {(message.imageUrl || message.imageSearchResults?.length) && (
                   <div className="mb-3">
                     {message.imageUrl && (
@@ -4421,7 +4727,9 @@ export default function ChatWindow() {
                   {message.pendingAction && (
                     <div className="mt-4 rounded-lg border border-amber-400/30 bg-amber-400/5 p-3 text-sm">
                       <p className="font-medium text-amber-100">
-                        {message.pendingAction.type === "documentero.generate_document"
+                        {message.pendingAction.type === "documentero.generate_document" ||
+                        message.pendingAction.type === "office_word.create_document" ||
+                        message.pendingAction.type === "office_word.edit_document"
                           ? "Generate this document?"
                           : "Run these connected-app actions?"}
                       </p>
@@ -4444,8 +4752,10 @@ export default function ChatWindow() {
                         >
                           {confirmingActionId === message.pendingAction.id
                             ? "Working..."
-                            : message.pendingAction.type === "documentero.generate_document"
-                              ? "Generate document"
+                            : message.pendingAction.type === "documentero.generate_document" ||
+                              message.pendingAction.type === "office_word.create_document" ||
+                              message.pendingAction.type === "office_word.edit_document"
+                              ? "Create document"
                               : "Confirm and run"}
                         </button>
                         <button
@@ -4744,6 +5054,7 @@ export default function ChatWindow() {
                   <input
                     ref={fileInputRef}
                     type="file"
+                    accept="image/jpeg,image/png,image/webp,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                     className="hidden"
                     disabled={!hasSession || loading}
                     onChange={handleFileSelection}

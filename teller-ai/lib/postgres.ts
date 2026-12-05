@@ -1043,6 +1043,59 @@ export async function getUserGeneratedImages(userId: string, limit: number, offs
   }));
 }
 
+export async function getUserChatFiles(userId: string, limit: number, offset: number) {
+  await ensureSchema();
+  const result = await getPool().query<{
+    id: string;
+    history_id: string;
+    file_name: string;
+    content_type: string;
+    file_size: number;
+    created_at: Date;
+  }>(
+    `
+      SELECT id, history_id,
+        CASE WHEN file_name LIKE 'office-word:%' THEN SUBSTRING(file_name FROM 13) ELSE file_name END AS file_name,
+        content_type, file_size, created_at
+      FROM teller_chat_media
+      WHERE user_id = $1 AND (
+        content_type IN (
+          'application/pdf',
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+        ) OR LOWER(file_name) LIKE '%.pdf' OR LOWER(file_name) LIKE '%.docx'
+      )
+      ORDER BY created_at DESC, id DESC
+      LIMIT $2 OFFSET $3
+    `,
+    [userId, limit, offset],
+  );
+  return result.rows.map((row) => ({
+    id: row.id,
+    historyId: row.history_id,
+    fileName: row.file_name,
+    contentType: row.content_type,
+    fileSize: row.file_size,
+    createdAt: row.created_at.toISOString(),
+  }));
+}
+
+export async function deleteUserChatFile(userId: string, mediaId: string) {
+  await ensureSchema();
+  const result = await getPool().query(
+    `
+      DELETE FROM teller_chat_media
+      WHERE user_id = $1 AND id = $2 AND (
+        content_type IN (
+          'application/pdf',
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+        ) OR LOWER(file_name) LIKE '%.pdf' OR LOWER(file_name) LIKE '%.docx'
+      )
+    `,
+    [userId, mediaId],
+  );
+  return (result.rowCount || 0) > 0;
+}
+
 export async function getUserGeneratedImage(userId: string, mediaId: string) {
   await ensureSchema();
   const result = await getPool().query<{

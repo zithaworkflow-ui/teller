@@ -8,9 +8,15 @@ import {
   extractDocumenteroDownloadUrl,
 } from "@/lib/documentero";
 import {
+  createOfficeWordDocuments,
+  OfficeWordError,
+  type OfficeWordFormat,
+} from "@/lib/office-word-mcp";
+import {
   consumeComposioPendingAction,
   getComposioPendingAction,
   getOpenAnomalyEvent,
+  saveUserChatMedia,
 } from "@/lib/postgres";
 
 export const runtime = "nodejs";
@@ -79,6 +85,58 @@ export async function POST(req: Request) {
       });
     }
 
+    if (pendingAction.provider === "office_word") {
+      const formats = pendingAction.arguments.formats;
+      const outputFormats = Array.isArray(formats)
+        ? formats.filter(
+            (format): format is OfficeWordFormat => format === "docx" || format === "pdf",
+          )
+        : [];
+      if (
+        (pendingAction.toolName !== "create_document" && pendingAction.toolName !== "edit_document") ||
+        !pendingAction.arguments ||
+        typeof pendingAction.arguments.title !== "string" ||
+        typeof pendingAction.arguments.content !== "string" ||
+        !Array.isArray(formats) ||
+        formats.length < 1 ||
+        formats.length > 2 ||
+        outputFormats.length !== formats.length ||
+        typeof pendingAction.persistFileHistory !== "boolean" ||
+        (pendingAction.persistFileHistory && !pendingAction.historyId)
+      ) {
+        return NextResponse.json({ error: "The pending Word document action is invalid." }, { status: 400 });
+      }
+
+      const officeWordFiles = await createOfficeWordDocuments(
+        pendingAction.arguments.title,
+        pendingAction.arguments.content,
+        outputFormats,
+      );
+      const files = await Promise.all(officeWordFiles.map(async (file) => {
+        const id = pendingAction.persistFileHistory && pendingAction.historyId
+          ? await saveUserChatMedia(
+              userId,
+              pendingAction.historyId,
+              `office-word:${file.filename}`,
+              file.contentType,
+              file.data,
+            )
+          : null;
+        return {
+          ...(id ? { id } : {}),
+          filename: file.filename,
+          contentType: file.contentType,
+          base64: file.data.toString("base64"),
+        };
+      }));
+      return NextResponse.json({
+        message: pendingAction.toolName === "edit_document"
+          ? "The edited Word document was created."
+          : "The requested files were created.",
+        files,
+      });
+    }
+
     if (
       pendingAction.toolSlug !== "COMPOSIO_MULTI_EXECUTE_TOOL" ||
       typeof pendingAction.sessionId !== "string" ||
@@ -114,6 +172,8 @@ export async function POST(req: Request) {
       {
         error: error instanceof DocumenteroError
           ? "Documentero could not confirm document generation. Ask to retry or request the connected-app fallback."
+          : error instanceof OfficeWordError
+            ? "Office Word could not create or revise the requested files. Check the server's Python/MCP configuration and try again."
           : "The connected-app action could not be completed. Ask again to create a new confirmation.",
       },
       { status: 502 },

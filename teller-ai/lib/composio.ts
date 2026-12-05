@@ -49,7 +49,18 @@ export type DocumenteroPendingAction = {
   arguments: JsonRecord;
 };
 
-export type PendingAppAction = ComposioPendingAction | DocumenteroPendingAction;
+export type OfficeWordPendingAction = {
+  provider: "office_word";
+  toolName: "create_document" | "edit_document";
+  arguments: JsonRecord;
+  historyId: string | null;
+  persistFileHistory: boolean;
+};
+
+export type PendingAppAction =
+  | ComposioPendingAction
+  | DocumenteroPendingAction
+  | OfficeWordPendingAction;
 
 export class ComposioError extends Error {
   status: number;
