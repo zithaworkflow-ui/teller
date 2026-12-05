@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, isAbsolute, join, resolve } from "node:path";
+import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
@@ -11,10 +11,11 @@ const MAX_PRESENTATION_SLIDES = 30;
 const PPTX_CONTENT_TYPE =
   "application/vnd.openxmlformats-officedocument.presentationml.presentation";
 const SERVER_BOOTSTRAP = [
-  "import builtins, runpy, sys",
+  "import builtins, sys",
   "_print = builtins.print",
   "builtins.print = lambda *args, **kwargs: _print(*args, file=sys.stderr, **{k: v for k, v in kwargs.items() if k != 'file'})",
-  "runpy.run_path(sys.argv[1], run_name='__main__')",
+  "from ppt_mcp_server import main",
+  "main()",
 ].join("; ");
 
 export type PowerPointSlide = {
@@ -40,10 +41,7 @@ function getErrorMessage(error: unknown) {
 }
 
 export function isPowerPointMcpConfigured() {
-  return Boolean(
-    process.env.POWERPOINT_MCP_PYTHON_COMMAND?.trim() &&
-    process.env.POWERPOINT_MCP_SERVER_PATH?.trim(),
-  );
+  return Boolean(process.env.POWERPOINT_MCP_PYTHON_COMMAND?.trim());
 }
 
 function safeFilename(title: string) {
@@ -81,7 +79,7 @@ function parsePresentationSlides(value: unknown): PowerPointSlide[] {
       typeof slide.title !== "string" ||
       !("content" in slide) ||
       typeof slide.content !== "string" ||
-      slide.title.trim().length === 0 ||
+      !slide.title.trim() ||
       slide.title.length > 200 ||
       slide.content.length > 3_000
     ) {
@@ -101,16 +99,10 @@ function parsePresentationSlides(value: unknown): PowerPointSlide[] {
 
 function createTransport(workspace: string) {
   const command = process.env.POWERPOINT_MCP_PYTHON_COMMAND?.trim();
-  const serverPath = process.env.POWERPOINT_MCP_SERVER_PATH?.trim();
-  if (!command || !serverPath) {
-    throw new PowerPointMcpError("PowerPoint MCP is not configured.");
-  }
-  if (!isAbsolute(serverPath)) {
-    throw new PowerPointMcpError("POWERPOINT_MCP_SERVER_PATH must be an absolute path.");
-  }
+  if (!command) throw new PowerPointMcpError("PowerPoint MCP is not configured.");
   return new StdioClientTransport({
     command,
-    args: ["-u", "-c", SERVER_BOOTSTRAP, resolve(serverPath)],
+    args: ["-u", "-c", SERVER_BOOTSTRAP],
     cwd: workspace,
     env: {
       PATH: process.env.PATH || "",
@@ -132,14 +124,6 @@ async function withPowerPointClient<T>(
   const client = new Client({ name: "teller-ai", version: "0.1.0" });
   let connected = false;
   try {
-    const serverPath = process.env.POWERPOINT_MCP_SERVER_PATH?.trim();
-    if (!serverPath || !isAbsolute(serverPath)) {
-      throw new PowerPointMcpError("PowerPoint MCP requires an absolute server script path.");
-    }
-    const serverInfo = await stat(serverPath);
-    if (!serverInfo.isFile()) {
-      throw new PowerPointMcpError("POWERPOINT_MCP_SERVER_PATH must point to a Python file.");
-    }
     transport = createTransport(workspace);
     await client.connect(transport, { signal, timeout: 30_000 });
     connected = true;
@@ -159,6 +143,28 @@ async function withPowerPointClient<T>(
   }
 }
 
+function getResultData(result: unknown): Record<string, unknown> {
+  if (!result || typeof result !== "object" || Array.isArray(result)) return {};
+  const record = result as Record<string, unknown>;
+  if (record.structuredContent && typeof record.structuredContent === "object") {
+    return record.structuredContent as Record<string, unknown>;
+  }
+  const content = Array.isArray(record.content) ? record.content : [];
+  const text = content.flatMap((item) => (
+    item && typeof item === "object" && "text" in item && typeof item.text === "string"
+      ? [item.text]
+      : []
+  )).join("\n");
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? parsed as Record<string, unknown>
+      : { text };
+  } catch {
+    return { text };
+  }
+}
+
 async function callPowerPointTool(
   client: Client,
   name: string,
@@ -174,127 +180,48 @@ async function callPowerPointTool(
   if (!result || typeof result !== "object") {
     throw new PowerPointMcpError(`PowerPoint MCP returned an invalid result while trying to ${operation}.`);
   }
-  if (result.isError) {
-    const message = Array.isArray(result.content)
-      ? result.content.flatMap((item) => (
-          item && item.type === "text" && typeof item.text === "string" ? [item.text] : []
-        )).join("\n")
-      : "";
-    throw new PowerPointMcpError(message || `PowerPoint MCP could not ${operation}.`);
+  const data = getResultData(result);
+  if (result.isError || typeof data.error === "string") {
+    throw new PowerPointMcpError(
+      typeof data.error === "string"
+        ? data.error
+        : `PowerPoint MCP could not ${operation}.`,
+    );
   }
-  return result;
+  return data;
 }
 
-function getToolText(result: unknown) {
-  const content = result && typeof result === "object" && "content" in result
-    ? result.content
-    : undefined;
-  return Array.isArray(content)
-    ? content.flatMap((item) => (
-        item && typeof item === "object" && "text" in item && typeof item.text === "string"
-          ? [item.text]
-          : []
-      )).join("\n")
-    : "";
-}
-
-function getPresentationId(result: unknown) {
-  const match = getToolText(result).match(/\b(ppt_\d+)\b/);
-  if (!match) throw new PowerPointMcpError("PowerPoint MCP did not return a presentation ID.");
-  return match[1];
-}
-
-async function loadPresentation(client: Client, workspace: string, source?: Buffer, signal?: AbortSignal) {
-  if (!source) {
-    return getPresentationId(await callPowerPointTool(
-      client,
-      "create_presentation",
-      {},
-      "create the presentation",
-      signal,
-    ));
-  }
+async function openPresentation(client: Client, workspace: string, source: Buffer, signal?: AbortSignal) {
   validatePresentationBytes(source);
   const filename = `${randomUUID()}.pptx`;
   await writeFile(join(workspace, filename), source, { mode: 0o600, flag: "wx" });
-  return getPresentationId(await callPowerPointTool(
+  const result = await callPowerPointTool(
     client,
-    "load_presentation",
+    "open_presentation",
     { file_path: filename },
-    "load the attached presentation",
+    "open the attached presentation",
     signal,
-  ));
-}
-
-async function addPresentationSlides(
-  client: Client,
-  presentationId: string,
-  slides: PowerPointSlide[],
-  firstSlideExists: boolean,
-  signal?: AbortSignal,
-) {
-  for (const [slideIndex, slide] of slides.entries()) {
-    signal?.throwIfAborted();
-    if (slideIndex > 0 || !firstSlideExists) {
-      await callPowerPointTool(
-        client,
-        "add_slide",
-        { presentation_id: presentationId, layout_index: 6 },
-        "add a slide",
-        signal,
-      );
-    }
-    await callPowerPointTool(
-      client,
-      "add_text_box",
-      {
-        presentation_id: presentationId,
-        slide_index: slideIndex,
-        text: slide.title,
-        left: 0.75,
-        top: 0.45,
-        width: 11.8,
-        height: 1.15,
-        font_size: 30,
-        font_color: "#1F4E78",
-        bold: true,
-      },
-      "add a slide title",
-      signal,
-    );
-    if (slide.content) {
-      await callPowerPointTool(
-        client,
-        "add_text_box",
-        {
-          presentation_id: presentationId,
-          slide_index: slideIndex,
-          text: slide.content,
-          left: 0.9,
-          top: 1.85,
-          width: 11.5,
-          height: 4.9,
-          font_size: 19,
-        },
-        "add slide content",
-        signal,
-      );
-    }
+  );
+  if (typeof result.presentation_id !== "string" || !result.presentation_id) {
+    throw new PowerPointMcpError("PowerPoint MCP did not return a presentation ID.");
   }
+  return result.presentation_id;
 }
 
 export async function readPowerPointPresentation(data: Buffer, signal?: AbortSignal) {
   validatePresentationBytes(data);
   return withPowerPointClient(async (client, workspace) => {
-    const presentationId = await loadPresentation(client, workspace, data, signal);
+    const presentationId = await openPresentation(client, workspace, data, signal);
     const result = await callPowerPointTool(
       client,
-      "extract_text",
-      { presentation_id: presentationId },
+      "extract_presentation_text",
+      { presentation_id: presentationId, include_slide_info: true },
       "read the attached presentation",
       signal,
     );
-    const text = getToolText(result).trim();
+    const text = typeof result.all_presentation_text_combined === "string"
+      ? result.all_presentation_text_combined.trim()
+      : "";
     if (!text) throw new PowerPointMcpError("The attached PowerPoint presentation has no readable text.");
     return text.length > MAX_PRESENTATION_CHARS
       ? `${text.slice(0, MAX_PRESENTATION_CHARS)} [Presentation preview truncated]`
@@ -305,56 +232,83 @@ export async function readPowerPointPresentation(data: Buffer, signal?: AbortSig
 export async function createPowerPointPresentation(
   title: string,
   slidesInput: unknown,
-  source?: Buffer,
   signal?: AbortSignal,
 ): Promise<PowerPointFile> {
   const cleanTitle = title.trim().slice(0, 160);
   if (!cleanTitle) throw new PowerPointMcpError("A presentation title is required.");
   const slides = parsePresentationSlides(slidesInput);
   return withPowerPointClient(async (client, workspace) => {
-    const presentationId = await loadPresentation(client, workspace, source, signal);
-    let firstSlideExists = false;
-    if (source) {
-      const info = await callPowerPointTool(
-        client,
-        "extract_text",
-        { presentation_id: presentationId },
-        "inspect the attached presentation",
-        signal,
-      );
-      const infoText = getToolText(info);
-      const slideCount = Number(infoText.match(/Extracted text from (\d+) slides/)?.[1]);
-      if (!Number.isInteger(slideCount) || slideCount < 1 || slideCount > MAX_PRESENTATION_SLIDES) {
-        throw new PowerPointMcpError("The attached presentation has an unsupported number of slides.");
-      }
-      firstSlideExists = true;
+    const created = await callPowerPointTool(
+      client,
+      "create_presentation",
+      {},
+      "create the presentation",
+      signal,
+    );
+    if (typeof created.presentation_id !== "string" || !created.presentation_id) {
+      throw new PowerPointMcpError("PowerPoint MCP did not return a presentation ID.");
+    }
+    const presentationId = created.presentation_id;
+
+    for (const [slideIndex, slide] of slides.entries()) {
+      signal?.throwIfAborted();
       await callPowerPointTool(
         client,
-        "clear_slide",
-        { presentation_id: presentationId, slide_index: 0 },
-        "replace the first slide",
+        "add_slide",
+        { layout_index: 6, presentation_id: presentationId },
+        "add a slide",
         signal,
       );
-      for (let slideIndex = slideCount - 1; slideIndex > 0; slideIndex -= 1) {
+      await callPowerPointTool(
+        client,
+        "manage_text",
+        {
+          slide_index: slideIndex,
+          operation: "add",
+          left: 0.8,
+          top: 0.45,
+          width: 11.7,
+          height: 1.1,
+          text: slide.title,
+          font_size: 30,
+          bold: true,
+          color: [31, 78, 121],
+          presentation_id: presentationId,
+        },
+        "format a slide title",
+        signal,
+      );
+      if (slide.content) {
         await callPowerPointTool(
           client,
-          "delete_slide",
-          { presentation_id: presentationId, slide_index: slideIndex },
-          "replace the remaining slides",
+          "manage_text",
+          {
+            slide_index: slideIndex,
+            operation: "add",
+            left: 0.9,
+            top: 1.8,
+            width: 11.4,
+            height: 4.9,
+            text: slide.content,
+            font_size: 19,
+            color: [52, 65, 84],
+            presentation_id: presentationId,
+          },
+          "add slide content",
           signal,
         );
       }
     }
-    await addPresentationSlides(client, presentationId, slides, firstSlideExists, signal);
+
     const filename = `${randomUUID()}.pptx`;
     await callPowerPointTool(
       client,
       "save_presentation",
-      { presentation_id: presentationId, file_path: filename },
+      { file_path: filename, presentation_id: presentationId },
       "save the presentation",
       signal,
     );
-    const filePath = join(workspace, basename(filename));
+    const filePath = join(workspace, filename);
     const fileInfo = await stat(filePath);
     if (!fileInfo.isFile() || fileInfo.size < 4 || fileInfo.size > MAX_PRESENTATION_BYTES) {
       throw new PowerPointMcpError("The generated presentation is empty or exceeds the 4 MB limit.");

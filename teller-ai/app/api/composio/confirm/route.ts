@@ -21,7 +21,6 @@ import {
 import {
   createPowerPointPresentation,
   PowerPointMcpError,
-  type PowerPointFile,
 } from "@/lib/powerpoint-mcp";
 import {
   consumeComposioPendingAction,
@@ -166,69 +165,6 @@ export async function POST(req: Request) {
       });
     }
 
-    if (pendingAction.provider === "powerpoint") {
-      if (
-        (pendingAction.toolName !== "create_presentation" && pendingAction.toolName !== "edit_presentation") ||
-        typeof pendingAction.arguments.title !== "string" ||
-        !Array.isArray(pendingAction.arguments.slides) ||
-        (pendingAction.toolName === "edit_presentation" &&
-          typeof pendingAction.sourceMediaId !== "string" &&
-          typeof pendingAction.sourcePresentationBase64 !== "string") ||
-        typeof pendingAction.persistFileHistory !== "boolean" ||
-        (pendingAction.persistFileHistory && !pendingAction.historyId)
-      ) {
-        return NextResponse.json({ error: "The pending PowerPoint action is invalid." }, { status: 400 });
-      }
-
-      let sourceBuffer: Buffer | undefined;
-      if (pendingAction.toolName === "edit_presentation") {
-        if (typeof pendingAction.sourceMediaId === "string") {
-          if (!/^[0-9a-f-]{36}$/i.test(pendingAction.sourceMediaId)) {
-            return NextResponse.json({ error: "The pending PowerPoint action is invalid." }, { status: 400 });
-          }
-          const sourceFile = await getUserChatMedia(userId, pendingAction.sourceMediaId);
-          if (
-            !sourceFile ||
-            sourceFile.contentType !== "application/vnd.openxmlformats-officedocument.presentationml.presentation" ||
-            !/\.pptx$/i.test(sourceFile.fileName.replace(/^powerpoint-mcp:|^powerpoint-upload:/, ""))
-          ) {
-            return NextResponse.json({ error: "The source PowerPoint presentation was not found." }, { status: 404 });
-          }
-          sourceBuffer = sourceFile.mediaData;
-        } else if (typeof pendingAction.sourcePresentationBase64 === "string") {
-          if (!/^[A-Za-z0-9+/]+={0,2}$/.test(pendingAction.sourcePresentationBase64)) {
-            return NextResponse.json({ error: "The pending PowerPoint action is invalid." }, { status: 400 });
-          }
-          sourceBuffer = Buffer.from(pendingAction.sourcePresentationBase64, "base64");
-        }
-      }
-      const presentationFile: PowerPointFile = await createPowerPointPresentation(
-        pendingAction.arguments.title,
-        pendingAction.arguments.slides,
-        sourceBuffer,
-      );
-      const id = pendingAction.persistFileHistory && pendingAction.historyId
-        ? await saveUserChatMedia(
-            userId,
-            pendingAction.historyId,
-            `powerpoint-mcp:${presentationFile.filename}`,
-            presentationFile.contentType,
-            presentationFile.data,
-          )
-        : null;
-      return NextResponse.json({
-        message: pendingAction.toolName === "edit_presentation"
-          ? "The edited PowerPoint presentation was created."
-          : "The PowerPoint presentation was created.",
-        files: [{
-          ...(id ? { id } : {}),
-          filename: presentationFile.filename,
-          contentType: presentationFile.contentType,
-          base64: presentationFile.data.toString("base64"),
-        }],
-      });
-    }
-
     if (pendingAction.provider === "office_word") {
       const formats = pendingAction.arguments.formats;
       const outputFormats = Array.isArray(formats)
@@ -281,6 +217,43 @@ export async function POST(req: Request) {
       });
     }
 
+    if (pendingAction.provider === "powerpoint") {
+      if (
+        (pendingAction.toolName !== "create_presentation" && pendingAction.toolName !== "edit_presentation") ||
+        typeof pendingAction.arguments.title !== "string" ||
+        !Array.isArray(pendingAction.arguments.slides) ||
+        typeof pendingAction.persistFileHistory !== "boolean" ||
+        (pendingAction.persistFileHistory && !pendingAction.historyId)
+      ) {
+        return NextResponse.json({ error: "The pending PowerPoint action is invalid." }, { status: 400 });
+      }
+
+      const presentation = await createPowerPointPresentation(
+        pendingAction.arguments.title,
+        pendingAction.arguments.slides,
+      );
+      const id = pendingAction.persistFileHistory && pendingAction.historyId
+        ? await saveUserChatMedia(
+            userId,
+            pendingAction.historyId,
+            `powerpoint-mcp:${presentation.filename}`,
+            presentation.contentType,
+            presentation.data,
+          )
+        : null;
+      return NextResponse.json({
+        message: pendingAction.toolName === "edit_presentation"
+          ? "The edited PowerPoint presentation was created."
+          : "The PowerPoint presentation was created.",
+        files: [{
+          ...(id ? { id } : {}),
+          filename: presentation.filename,
+          contentType: presentation.contentType,
+          base64: presentation.data.toString("base64"),
+        }],
+      });
+    }
+
     if (
       pendingAction.toolSlug !== "COMPOSIO_MULTI_EXECUTE_TOOL" ||
       typeof pendingAction.sessionId !== "string" ||
@@ -321,7 +294,7 @@ export async function POST(req: Request) {
             : error instanceof ExcelMcpError
               ? "Excel MCP could not create or edit the workbook. Check the server's Excel MCP configuration and try again."
               : error instanceof PowerPointMcpError
-                ? "PowerPoint MCP could not create or edit the presentation. Check the server's PowerPoint MCP configuration and try again."
+                ? "Office PowerPoint could not create or revise the presentation. Check the server's Python/MCP configuration and try again."
           : "The connected-app action could not be completed. Ask again to create a new confirmation.",
       },
       { status: 502 },

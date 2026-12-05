@@ -29,9 +29,7 @@ export async function GET(
       file.contentType === "application/vnd.openxmlformats-officedocument.presentationml.presentation" ||
       file.fileName.toLowerCase().endsWith(".pptx");
     const isPdf = file.contentType === "application/pdf" || file.fileName.toLowerCase().endsWith(".pdf");
-    if (!isWordFile && !isExcelFile && !isPowerPointFile && !isPdf) {
-      return NextResponse.json({ error: "File not found." }, { status: 404 });
-    }
+    if (!isWordFile && !isExcelFile && !isPowerPointFile && !isPdf) return NextResponse.json({ error: "File not found." }, { status: 404 });
 
     const filename = file.fileName
       .replace(/^(?:office-word|excel-mcp|excel-upload|powerpoint-mcp|powerpoint-upload):/, "")

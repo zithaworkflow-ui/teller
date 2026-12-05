@@ -735,11 +735,11 @@ function getFileBranding(fileName: string, contentType: string) {
   if (extension === "xlsx" || contentType.includes("spreadsheetml")) {
     return { extension: "XLSX", color: "bg-emerald-500/15 text-emerald-300 ring-emerald-400/25", letter: "X", Icon: FileSpreadsheet };
   }
-  if (extension === "pdf" || contentType === "application/pdf") {
-    return { extension: "PDF", color: "bg-rose-500/15 text-rose-300 ring-rose-400/25", letter: "P", Icon: FileText };
-  }
   if (extension === "pptx" || contentType.includes("presentationml")) {
     return { extension: "PPTX", color: "bg-orange-500/15 text-orange-300 ring-orange-400/25", letter: "P", Icon: Presentation };
+  }
+  if (extension === "pdf" || contentType === "application/pdf") {
+    return { extension: "PDF", color: "bg-rose-500/15 text-rose-300 ring-rose-400/25", letter: "P", Icon: FileText };
   }
   if (extension) {
     return {
@@ -2239,10 +2239,10 @@ export default function ChatWindow() {
         dataUrl,
         ...(/\.(?:xlsx|pptx)$/i.test(file.fileName) ? { mediaId: file.id } : {}),
       });
-      setInput(/\.xlsx$/i.test(file.fileName)
-        ? "Edit this Excel workbook: "
-        : /\.pptx$/i.test(file.fileName)
-          ? "Edit this PowerPoint presentation: "
+      setInput(/\.pptx$/i.test(file.fileName)
+        ? "Edit this PowerPoint presentation: "
+        : /\.xlsx$/i.test(file.fileName)
+          ? "Edit this Excel workbook: "
           : "Edit this Word document: ");
       setIsImageHistoryOpen(false);
       setIsSidebarOpen(false);
@@ -2756,7 +2756,7 @@ export default function ChatWindow() {
                   : {}),
                 ...(msg === userMessage && /\.pptx$/i.test(msg.file.name)
                   ? {
-                      powerPointDocument: {
+                      powerpointDocument: {
                         fileName: msg.file.name,
                         ...(msg.file.mediaId
                           ? { mediaId: msg.file.mediaId }
@@ -3174,6 +3174,8 @@ export default function ChatWindow() {
             ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
             : fileExtension === "xlsx"
               ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+              : fileExtension === "pptx"
+                ? "application/vnd.openxmlformats-officedocument.presentationml.presentation"
               : "application/octet-stream";
         documentFiles = [{ fileName, contentType, downloadUrl: downloadUrl.toString() }];
       } else if (
@@ -3609,7 +3611,7 @@ export default function ChatWindow() {
           ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
           : isPowerPointPresentation
             ? "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-          : file.type;
+            : file.type;
       const normalizedDataUrl = isWordDocument || isExcelWorkbook || isPowerPointPresentation
         ? `data:${type};base64,${dataUrl.split(",")[1] || ""}`
         : dataUrl;
@@ -4570,8 +4572,7 @@ export default function ChatWindow() {
                         file.fileName.toLowerCase().endsWith(".docx");
                       const isExcelWorkbook = file.contentType === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" ||
                         file.fileName.toLowerCase().endsWith(".xlsx");
-                      const isPowerPointPresentation =
-                        file.contentType === "application/vnd.openxmlformats-officedocument.presentationml.presentation" ||
+                      const isPowerPointPresentation = file.contentType === "application/vnd.openxmlformats-officedocument.presentationml.presentation" ||
                         file.fileName.toLowerCase().endsWith(".pptx");
                       const branding = getFileBranding(file.fileName, file.contentType);
                       const Icon = branding.Icon;
@@ -4904,7 +4905,9 @@ export default function ChatWindow() {
                         message.pendingAction.type === "excel.edit_workbook" ||
                         message.pendingAction.type === "powerpoint.create_presentation" ||
                         message.pendingAction.type === "powerpoint.edit_presentation"
-                          ? "Generate this document?"
+                          ? message.pendingAction.type.startsWith("powerpoint.")
+                            ? "Generate this presentation?"
+                            : "Generate this document?"
                           : "Run these connected-app actions?"}
                       </p>
                       <ul className="mt-2 space-y-3 text-neutral-300">
