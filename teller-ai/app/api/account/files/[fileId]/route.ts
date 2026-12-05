@@ -22,15 +22,22 @@ export async function GET(
     const isWordFile =
       file.contentType === "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
       file.fileName.toLowerCase().endsWith(".docx");
+    const isExcelFile =
+      file.contentType === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" ||
+      file.fileName.toLowerCase().endsWith(".xlsx");
     const isPdf = file.contentType === "application/pdf" || file.fileName.toLowerCase().endsWith(".pdf");
-    if (!isWordFile && !isPdf) return NextResponse.json({ error: "File not found." }, { status: 404 });
+    if (!isWordFile && !isExcelFile && !isPdf) return NextResponse.json({ error: "File not found." }, { status: 404 });
 
-    const filename = (file.fileName.startsWith("office-word:")
-      ? file.fileName.slice("office-word:".length)
-      : file.fileName).replace(/[\r\n"]/g, "_");
+    const filename = file.fileName
+      .replace(/^(?:office-word|excel-mcp|excel-upload):/, "")
+      .replace(/[\r\n"]/g, "_");
     return new Response(new Uint8Array(file.mediaData), {
       headers: {
-        "Content-Type": isPdf ? "application/pdf" : "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "Content-Type": isPdf
+          ? "application/pdf"
+          : isExcelFile
+            ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            : "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         "Content-Disposition": `attachment; filename="${filename}"`,
         "Cache-Control": "private, no-store",
         "Content-Length": String(file.mediaData.length),

@@ -57,10 +57,21 @@ export type OfficeWordPendingAction = {
   persistFileHistory: boolean;
 };
 
+export type ExcelPendingAction = {
+  provider: "excel";
+  toolName: "create_workbook" | "edit_workbook";
+  arguments: JsonRecord;
+  sourceMediaId?: string;
+  sourceWorkbookBase64?: string;
+  historyId: string | null;
+  persistFileHistory: boolean;
+};
+
 export type PendingAppAction =
   | ComposioPendingAction
   | DocumenteroPendingAction
-  | OfficeWordPendingAction;
+  | OfficeWordPendingAction
+  | ExcelPendingAction;
 
 export class ComposioError extends Error {
   status: number;

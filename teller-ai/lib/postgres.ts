@@ -1055,14 +1055,20 @@ export async function getUserChatFiles(userId: string, limit: number, offset: nu
   }>(
     `
       SELECT id, history_id,
-        CASE WHEN file_name LIKE 'office-word:%' THEN SUBSTRING(file_name FROM 13) ELSE file_name END AS file_name,
+        CASE
+          WHEN file_name LIKE 'office-word:%' THEN SUBSTRING(file_name FROM 13)
+          WHEN file_name LIKE 'excel-mcp:%' THEN SUBSTRING(file_name FROM 11)
+          WHEN file_name LIKE 'excel-upload:%' THEN SUBSTRING(file_name FROM 14)
+          ELSE file_name
+        END AS file_name,
         content_type, file_size, created_at
       FROM teller_chat_media
       WHERE user_id = $1 AND (
         content_type IN (
           'application/pdf',
-          'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-        ) OR LOWER(file_name) LIKE '%.pdf' OR LOWER(file_name) LIKE '%.docx'
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        ) OR LOWER(file_name) LIKE '%.pdf' OR LOWER(file_name) LIKE '%.docx' OR LOWER(file_name) LIKE '%.xlsx'
       )
       ORDER BY created_at DESC, id DESC
       LIMIT $2 OFFSET $3
@@ -1087,8 +1093,9 @@ export async function deleteUserChatFile(userId: string, mediaId: string) {
       WHERE user_id = $1 AND id = $2 AND (
         content_type IN (
           'application/pdf',
-          'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-        ) OR LOWER(file_name) LIKE '%.pdf' OR LOWER(file_name) LIKE '%.docx'
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        ) OR LOWER(file_name) LIKE '%.pdf' OR LOWER(file_name) LIKE '%.docx' OR LOWER(file_name) LIKE '%.xlsx'
       )
     `,
     [userId, mediaId],

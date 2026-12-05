@@ -13,9 +13,16 @@ import {
   type OfficeWordFormat,
 } from "@/lib/office-word-mcp";
 import {
+  createExcelWorkbook,
+  editExcelWorkbook,
+  ExcelMcpError,
+  type ExcelWorkbookFile,
+} from "@/lib/excel-mcp";
+import {
   consumeComposioPendingAction,
   getComposioPendingAction,
   getOpenAnomalyEvent,
+  getUserChatMedia,
   saveUserChatMedia,
 } from "@/lib/postgres";
 
@@ -82,6 +89,75 @@ export async function POST(req: Request) {
           : "Document generation completed, but no download link was returned.",
         ...(downloadUrl ? { downloadUrl } : {}),
         result: resultText,
+      });
+    }
+
+    if (pendingAction.provider === "excel") {
+      if (
+        (pendingAction.toolName !== "create_workbook" && pendingAction.toolName !== "edit_workbook") ||
+        typeof pendingAction.arguments.title !== "string" ||
+        (pendingAction.toolName === "create_workbook" && !Array.isArray(pendingAction.arguments.sheets)) ||
+        (pendingAction.toolName === "edit_workbook" && !Array.isArray(pendingAction.arguments.operations)) ||
+        (pendingAction.toolName === "edit_workbook" &&
+          typeof pendingAction.sourceMediaId !== "string" &&
+          typeof pendingAction.sourceWorkbookBase64 !== "string") ||
+        typeof pendingAction.persistFileHistory !== "boolean" ||
+        (pendingAction.persistFileHistory && !pendingAction.historyId)
+      ) {
+        return NextResponse.json({ error: "The pending Excel workbook action is invalid." }, { status: 400 });
+      }
+
+      let excelFile: ExcelWorkbookFile;
+      if (pendingAction.toolName === "create_workbook") {
+        excelFile = await createExcelWorkbook(
+          pendingAction.arguments.title,
+          pendingAction.arguments.sheets,
+        );
+      } else {
+        let sourceBuffer: Buffer;
+        if (typeof pendingAction.sourceMediaId === "string") {
+          if (!/^[0-9a-f-]{36}$/i.test(pendingAction.sourceMediaId)) {
+            return NextResponse.json({ error: "The pending Excel workbook action is invalid." }, { status: 400 });
+          }
+          const sourceFile = await getUserChatMedia(userId, pendingAction.sourceMediaId);
+          if (
+            !sourceFile ||
+            sourceFile.contentType !== "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" ||
+            !/\.xlsx$/i.test(sourceFile.fileName.replace(/^excel-mcp:|^excel-upload:/, ""))
+          ) {
+            return NextResponse.json({ error: "The source Excel workbook was not found." }, { status: 404 });
+          }
+          sourceBuffer = sourceFile.mediaData;
+        } else if (typeof pendingAction.sourceWorkbookBase64 === "string") {
+          sourceBuffer = Buffer.from(pendingAction.sourceWorkbookBase64, "base64");
+        } else {
+          return NextResponse.json({ error: "The pending Excel workbook action is invalid." }, { status: 400 });
+        }
+        excelFile = await editExcelWorkbook(
+          pendingAction.arguments.title,
+          sourceBuffer,
+          pendingAction.arguments.operations,
+        );
+      }
+      const id = pendingAction.persistFileHistory && pendingAction.historyId
+        ? await saveUserChatMedia(
+            userId,
+            pendingAction.historyId,
+            `excel-mcp:${excelFile.filename}`,
+            excelFile.contentType,
+            excelFile.data,
+          )
+        : null;
+      return NextResponse.json({
+        message: pendingAction.toolName === "edit_workbook"
+          ? "The edited Excel workbook was created."
+          : "The Excel workbook was created.",
+        files: [{
+          ...(id ? { id } : {}),
+          filename: excelFile.filename,
+          contentType: excelFile.contentType,
+          base64: excelFile.data.toString("base64"),
+        }],
       });
     }
 
@@ -174,6 +250,8 @@ export async function POST(req: Request) {
           ? "Documentero could not confirm document generation. Ask to retry or request the connected-app fallback."
           : error instanceof OfficeWordError
             ? "Office Word could not create or revise the requested files. Check the server's Python/MCP configuration and try again."
+            : error instanceof ExcelMcpError
+              ? "Excel MCP could not create or edit the workbook. Check the server's Excel MCP configuration and try again."
           : "The connected-app action could not be completed. Ask again to create a new confirmation.",
       },
       { status: 502 },

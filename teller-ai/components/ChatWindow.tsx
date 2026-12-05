@@ -130,6 +130,7 @@ type Message = {
     size: number;
     dataUrl: string;
     storagePath?: string;
+    mediaId?: string;
   } | null;
   documentFiles?: ChatDocumentFile[];
 };
@@ -163,7 +164,9 @@ type PendingAppAction = {
     | "composio.multi_execute"
     | "documentero.generate_document"
     | "office_word.create_document"
-    | "office_word.edit_document";
+    | "office_word.edit_document"
+    | "excel.create_workbook"
+    | "excel.edit_workbook";
   actions: Array<{
     toolSlug: string;
     description: string;
@@ -782,7 +785,9 @@ function isPendingAppAction(value: unknown): value is PendingAppAction {
       action.type === "composio.multi_execute" ||
       action.type === "documentero.generate_document" ||
       action.type === "office_word.create_document" ||
-      action.type === "office_word.edit_document"
+      action.type === "office_word.edit_document" ||
+      action.type === "excel.create_workbook" ||
+      action.type === "excel.edit_workbook"
     ) &&
     Array.isArray(action.actions) &&
     action.actions.length > 0 &&
@@ -2134,21 +2139,21 @@ export default function ChatWindow() {
     window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
   }
 
-  async function editGeneratedWordFile(file: GeneratedFile) {
+  async function editGeneratedOfficeFile(file: GeneratedFile) {
     try {
       const token = await getAccessTokenSilently();
       const response = await fetch(`/api/account/files/${encodeURIComponent(file.id)}`, {
         headers: { Authorization: `Bearer ${token}` },
         cache: "no-store",
       });
-      if (!response.ok) throw new Error("Could not load this Word document.");
+      if (!response.ok) throw new Error("Could not load this file.");
       const blob = await response.blob();
       const dataUrl = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => typeof reader.result === "string"
           ? resolve(reader.result)
-          : reject(new Error("The Word document could not be read."));
-        reader.onerror = () => reject(new Error("The Word document could not be read."));
+          : reject(new Error("The file could not be read."));
+        reader.onerror = () => reject(new Error("The file could not be read."));
         reader.readAsDataURL(blob);
       });
       const history = histories.find((item) => item.id === file.historyId);
@@ -2159,8 +2164,11 @@ export default function ChatWindow() {
         type: file.contentType,
         size: file.fileSize,
         dataUrl,
+        ...(file.fileName.toLowerCase().endsWith(".xlsx") ? { mediaId: file.id } : {}),
       });
-      setInput("Edit this Word document: ");
+      setInput(/\.xlsx$/i.test(file.fileName)
+        ? "Edit this Excel workbook: "
+        : "Edit this Word document: ");
       setIsImageHistoryOpen(false);
       setIsSidebarOpen(false);
     } catch (error) {
@@ -2661,6 +2669,16 @@ export default function ChatWindow() {
                       },
                     }
                   : {}),
+                ...(msg === userMessage && /\.xlsx$/i.test(msg.file.name)
+                  ? {
+                      excelDocument: {
+                        fileName: msg.file.name,
+                        ...(msg.file.mediaId
+                          ? { mediaId: msg.file.mediaId }
+                          : { dataUrl: msg.file.dataUrl }),
+                      },
+                    }
+                  : {}),
               };
             }
             return {
@@ -3049,7 +3067,9 @@ export default function ChatWindow() {
       let documentFiles: ChatDocumentFile[] = [];
       if (
         action.type === "office_word.create_document" ||
-        action.type === "office_word.edit_document"
+        action.type === "office_word.edit_document" ||
+        action.type === "excel.create_workbook" ||
+        action.type === "excel.edit_workbook"
       ) {
         if (!Array.isArray(data.files) || data.files.length === 0) {
           throw new Error("The Word document response was incomplete.");
@@ -3068,7 +3088,8 @@ export default function ChatWindow() {
             throw new Error("The Word document response was invalid.");
           }
           const allowedContentType = file.contentType === "application/pdf" ||
-            file.contentType === "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+            file.contentType === "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
+            file.contentType === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
           if (!allowedContentType || !/^[A-Za-z0-9+/]+={0,2}$/.test(file.base64)) {
             throw new Error("The Word document response was invalid.");
           }
@@ -3094,8 +3115,10 @@ export default function ChatWindow() {
       const resultMessage = action.type === "documentero.generate_document"
         ? `${data.message || "Document generation completed."}${typeof data.downloadUrl === "string" ? `\n\n[Download document](${data.downloadUrl})` : ""}`
         : action.type === "office_word.create_document" ||
-            action.type === "office_word.edit_document"
-          ? `${data.message || "The documents were created."} ${documentFiles.map((file) => file.fileName).join(", ")}`
+            action.type === "office_word.edit_document" ||
+            action.type === "excel.create_workbook" ||
+            action.type === "excel.edit_workbook"
+          ? `${data.message || "The files were created."} ${documentFiles.map((file) => file.fileName).join(", ")}`
         : `${data.message || "Connected-app actions executed."}${typeof data.result === "string" ? `\n\n\`\`\`json\n${data.result}\n\`\`\`` : ""}`;
       const resultAssistantMessage: Message = {
         role: "assistant",
@@ -3453,8 +3476,9 @@ export default function ChatWindow() {
       }
     }
     const isWordDocument = /\.docx$/i.test(file.name);
-    if (isWordDocument && file.size > 4 * 1024 * 1024) {
-      setSpeechError("Keep Word documents under 4 MB.");
+    const isExcelWorkbook = /\.xlsx$/i.test(file.name);
+    if ((isWordDocument || isExcelWorkbook) && file.size > 4 * 1024 * 1024) {
+      setSpeechError("Keep Word and Excel documents under 4 MB.");
       event.currentTarget.value = "";
       return;
     }
@@ -3468,8 +3492,10 @@ export default function ChatWindow() {
       }
       const type = isWordDocument
         ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-        : file.type;
-      const normalizedDataUrl = isWordDocument
+        : isExcelWorkbook
+          ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+          : file.type;
+      const normalizedDataUrl = isWordDocument || isExcelWorkbook
         ? `data:${type};base64,${dataUrl.split(",")[1] || ""}`
         : dataUrl;
       setPendingFile({ name: file.name, type, size: file.size, dataUrl: normalizedDataUrl });
@@ -4341,7 +4367,7 @@ export default function ChatWindow() {
               <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h1 id="generated-image-history-heading" className="text-2xl font-semibold text-white">File history</h1>
-                  <p className="mt-1 text-sm text-neutral-400">Your generated images and saved Word/PDF documents.</p>
+                  <p className="mt-1 text-sm text-neutral-400">Your generated images and saved Word, Excel, and PDF files.</p>
                 </div>
                 <button
                   type="button"
@@ -4383,7 +4409,7 @@ export default function ChatWindow() {
                 </div>
               ) : generatedImages.length === 0 && generatedFiles.length === 0 && !generatedImagesError ? (
                 <p className="rounded-xl border border-dashed border-neutral-700 px-4 py-16 text-center text-neutral-400">
-                  No files yet. Generated images and Word/PDF documents will appear here.
+                  No files yet. Generated images and Word, Excel, and PDF files will appear here.
                 </p>
               ) : generatedImages.length > 0 ? (
                 <>
@@ -4422,11 +4448,13 @@ export default function ChatWindow() {
 
               {generatedFiles.length > 0 && (
                 <section className="mt-8" aria-labelledby="generated-documents-heading">
-                  <h2 id="generated-documents-heading" className="mb-3 text-lg font-medium text-white">Word and PDF documents</h2>
+                  <h2 id="generated-documents-heading" className="mb-3 text-lg font-medium text-white">Word, Excel, and PDF files</h2>
                   <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                     {generatedFiles.map((file) => {
                       const isWordDocument = file.contentType === "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
                         file.fileName.toLowerCase().endsWith(".docx");
+                      const isExcelWorkbook = file.contentType === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" ||
+                        file.fileName.toLowerCase().endsWith(".xlsx");
                       return (
                         <article key={file.id} className="flex min-w-0 items-center gap-3 rounded-xl border border-neutral-800 bg-neutral-900 p-3">
                           <FileText size={22} className="shrink-0 text-blue-300" aria-hidden="true" />
@@ -4439,10 +4467,10 @@ export default function ChatWindow() {
                             </p>
                           </div>
                           <div className="flex shrink-0 items-center gap-1">
-                            {isWordDocument && (
+                            {(isWordDocument || isExcelWorkbook) && (
                               <button
                                 type="button"
-                                onClick={() => void editGeneratedWordFile(file)}
+                                onClick={() => void editGeneratedOfficeFile(file)}
                                 className="rounded px-2 py-1 text-xs text-neutral-200 hover:bg-neutral-800"
                               >
                                 Edit
@@ -4729,7 +4757,9 @@ export default function ChatWindow() {
                       <p className="font-medium text-amber-100">
                         {message.pendingAction.type === "documentero.generate_document" ||
                         message.pendingAction.type === "office_word.create_document" ||
-                        message.pendingAction.type === "office_word.edit_document"
+                        message.pendingAction.type === "office_word.edit_document" ||
+                        message.pendingAction.type === "excel.create_workbook" ||
+                        message.pendingAction.type === "excel.edit_workbook"
                           ? "Generate this document?"
                           : "Run these connected-app actions?"}
                       </p>
@@ -4754,8 +4784,10 @@ export default function ChatWindow() {
                             ? "Working..."
                             : message.pendingAction.type === "documentero.generate_document" ||
                               message.pendingAction.type === "office_word.create_document" ||
-                              message.pendingAction.type === "office_word.edit_document"
-                              ? "Create document"
+                            message.pendingAction.type === "office_word.edit_document" ||
+                            message.pendingAction.type === "excel.create_workbook" ||
+                            message.pendingAction.type === "excel.edit_workbook"
+                            ? "Create file"
                               : "Confirm and run"}
                         </button>
                         <button
@@ -5054,7 +5086,7 @@ export default function ChatWindow() {
                   <input
                     ref={fileInputRef}
                     type="file"
-                    accept="image/jpeg,image/png,image/webp,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                    accept="image/jpeg,image/png,image/webp,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                     className="hidden"
                     disabled={!hasSession || loading}
                     onChange={handleFileSelection}
