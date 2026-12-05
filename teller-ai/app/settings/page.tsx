@@ -10,6 +10,7 @@ import { isVoicePromptManager, VOICE_PROMPT_MANAGER_EMAIL } from "@/lib/voice-pr
 import { LOCAL_TEST_USER_ID } from "@/lib/local-test-auth";
 import { MAX_USER_MEMORIES, MAX_USER_MEMORY_CHARS } from "@/lib/user-memory";
 import { MAX_PROFILE_PICTURE_BYTES, PROFILE_PICTURE_TYPES } from "@/lib/profile-picture";
+import { DEFAULT_ANOMALY_REVIEWER_EMAILS } from "@/lib/anomaly-reviewer-access";
 
 type UserMemory = {
   id: string;
@@ -73,6 +74,11 @@ export default function AccountSettingsPage() {
   const [anomalyEvents, setAnomalyEvents] = useState<AnomalyEvent[]>([]);
   const [anomalyEventsError, setAnomalyEventsError] = useState("");
   const [resolvingAnomalyId, setResolvingAnomalyId] = useState<string | null>(null);
+  const [anomalyReportTitle, setAnomalyReportTitle] = useState("");
+  const [anomalyReportDescription, setAnomalyReportDescription] = useState("");
+  const [isSubmittingAnomalyReport, setIsSubmittingAnomalyReport] = useState(false);
+  const [anomalyReportMessage, setAnomalyReportMessage] = useState("");
+  const [anomalyReportError, setAnomalyReportError] = useState("");
 
   const accountProfile = {
     name: [firstName, surname].filter(Boolean).join(" ") || user?.name || "Teller User",
@@ -281,6 +287,38 @@ export default function AccountSettingsPage() {
       );
     } finally {
       setResolvingAnomalyId(null);
+    }
+  }
+
+  async function submitAnomalyReport(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setIsSubmittingAnomalyReport(true);
+    setAnomalyReportMessage("");
+    setAnomalyReportError("");
+    try {
+      const token = await getAccessTokenSilently();
+      const response = await fetch("/api/anomaly/report", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          title: anomalyReportTitle,
+          description: anomalyReportDescription,
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Could not submit the anomaly report.");
+      setAnomalyReportTitle("");
+      setAnomalyReportDescription("");
+      setAnomalyReportMessage("Report submitted. The anomaly manager will review it.");
+    } catch (error) {
+      setAnomalyReportError(
+        error instanceof Error ? error.message : "Could not submit the anomaly report.",
+      );
+    } finally {
+      setIsSubmittingAnomalyReport(false);
     }
   }
 
@@ -811,6 +849,74 @@ export default function AccountSettingsPage() {
             </section>
           )}
 
+          <section className="rounded-xl border border-amber-400/20 bg-neutral-950 p-5">
+            <h2 className="text-lg font-semibold">Report an issue or anomaly</h2>
+            <p className="mt-2 text-sm text-neutral-400">
+              Describe an unexpected result or problem. Your title, details, and account identity are shared with the anomaly managers; chat history is not included.{" "}
+              {DEFAULT_ANOMALY_REVIEWER_EMAILS.map((email, index) => (
+                <span key={email}>
+                  {index === 0 ? "" : index === DEFAULT_ANOMALY_REVIEWER_EMAILS.length - 1 ? " and " : ", "}
+                  <a
+                    href={`mailto:${email}`}
+                    className="text-amber-200 underline underline-offset-2"
+                  >
+                    {email}
+                  </a>
+                </span>
+              ))}
+              .
+            </p>
+            {isAuthenticated ? (
+              <form onSubmit={(event) => void submitAnomalyReport(event)} className="mt-4 space-y-3">
+                <input
+                  value={anomalyReportTitle}
+                  onChange={(event) => setAnomalyReportTitle(event.target.value)}
+                  maxLength={120}
+                  required
+                  placeholder="Short summary"
+                  aria-label="Issue summary"
+                  className="h-10 w-full rounded-md border border-neutral-700 bg-neutral-900 px-3 text-sm text-white outline-none focus:border-white"
+                />
+                <textarea
+                  value={anomalyReportDescription}
+                  onChange={(event) => setAnomalyReportDescription(event.target.value)}
+                  maxLength={2000}
+                  required
+                  rows={4}
+                  placeholder="What happened, and what did you expect instead?"
+                  aria-label="Issue details"
+                  className="w-full resize-y rounded-md border border-neutral-700 bg-neutral-900 px-3 py-2 text-sm text-white outline-none focus:border-white"
+                />
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <p className="text-xs text-neutral-500">
+                    {anomalyReportDescription.length}/2000 characters
+                  </p>
+                  <button
+                    type="submit"
+                    disabled={isSubmittingAnomalyReport || !anomalyReportTitle.trim() || !anomalyReportDescription.trim()}
+                    className="rounded-md bg-white px-4 py-2 text-sm font-medium text-neutral-950 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {isSubmittingAnomalyReport ? "Submitting..." : "Submit report"}
+                  </button>
+                </div>
+                {anomalyReportMessage && (
+                  <p className="text-sm text-emerald-400" role="status">{anomalyReportMessage}</p>
+                )}
+                {anomalyReportError && (
+                  <p className="text-sm text-rose-300" role="alert">{anomalyReportError}</p>
+                )}
+              </form>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void loginWithRedirect()}
+                className="mt-4 rounded-md bg-white px-4 py-2 text-sm font-medium text-neutral-950"
+              >
+                Sign in to submit a report
+              </button>
+            )}
+          </section>
+
           {isAuthenticated && canReviewAnomalies && (
             <section className="rounded-xl border border-amber-400/20 bg-neutral-950 p-5">
               <div className="flex items-start justify-between gap-4">
@@ -836,8 +942,16 @@ export default function AccountSettingsPage() {
                           <h3 className="break-words text-sm font-medium text-neutral-100">
                             {event.title || "Untitled chat"}
                           </h3>
+                          {event.findings.some((finding) => finding.code === "user_report") && (
+                            <span className="mt-1 inline-block rounded bg-sky-400/10 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-sky-200">
+                              User-submitted report
+                            </span>
+                          )}
                           <p className="mt-1 text-xs text-neutral-500">
-                            {event.reporterEmail || "Signed-in user"} · Chat {event.historyId} · Last seen{" "}
+                            {event.reporterEmail || "Signed-in user"} ·{" "}
+                            {event.findings.some((finding) => finding.code === "user_report")
+                              ? "User report"
+                              : `Chat ${event.historyId}`} · Last seen{" "}
                             {new Date(event.lastSeenAt).toLocaleString()}
                           </p>
                         </div>

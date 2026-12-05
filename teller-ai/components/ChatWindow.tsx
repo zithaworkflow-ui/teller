@@ -55,6 +55,7 @@ import {
   isChatAnomaly,
   type ChatAnomaly,
 } from "@/lib/anomaly-intent";
+import { DEFAULT_ANOMALY_REVIEWER_EMAILS } from "@/lib/anomaly-reviewer-access";
 
 type PromptAction = "image" | "write" | "search";
 
@@ -1008,7 +1009,8 @@ export default function ChatWindow() {
   const isDeveloperAccount = Boolean(
     isAuthenticated &&
     user?.email_verified &&
-    user.email?.trim().toLowerCase() === "zithaworkflow@gmail.com",
+    user.email &&
+    DEFAULT_ANOMALY_REVIEWER_EMAILS.includes(user.email.trim().toLowerCase()),
   );
   const [messages, setMessages] = useState<Message[]>([
     {
@@ -1101,6 +1103,7 @@ export default function ChatWindow() {
   const [activeMapQuery, setActiveMapQuery] = useState("");
   const historyHydratedRef = useRef(false);
   const agentQueryHandledRef = useRef(false);
+  const pendingCodeAgentRunRef = useRef<{ anomalyId: string; prompt: string } | null>(null);
 
   const [input, setInput] = useState("");
   const [codeAgentAnomalyId, setCodeAgentAnomalyId] = useState<string | null>(null);
@@ -1538,13 +1541,6 @@ export default function ChatWindow() {
       url.searchParams.delete("agent");
       url.searchParams.delete("anomalyId");
       window.history.replaceState({}, document.title, `${url.pathname}${url.search}`);
-      if (!isDeveloperAccount) {
-        window.setTimeout(
-          () => setSpeechError("Code Fixer is available only to the verified anomaly reviewer."),
-          0,
-        );
-        return;
-      }
       if (requestedAgent !== "code" || !anomalyId || !/^[a-f0-9]{64}$/i.test(anomalyId)) {
         window.setTimeout(
           () => setSpeechError("Open Code Fixer from an anomaly report in Account Settings."),
@@ -1610,13 +1606,15 @@ export default function ChatWindow() {
           setIsSidebarOpen(false);
           setIsImageHistoryOpen(false);
           setIsToolsOpen(false);
-          setCodeAgentAnomalyId(anomalyId);
-          setInput([
+          const prompt = [
             "Investigate the source-code issue behind this anomaly report. Inspect the repository, identify the root cause, and propose the smallest safe fix. If a code change is justified, prepare it on a codefix/* branch and open a pull request targeting the base branch. Do not clear the anomaly report.",
             `Report title: ${typeof result.event.title === "string" ? result.event.title : "Untitled chat"}`,
             "Findings:",
             ...findings,
-          ].join("\n\n"));
+          ].join("\n\n");
+          pendingCodeAgentRunRef.current = { anomalyId, prompt };
+          setCodeAgentAnomalyId(anomalyId);
+          setInput(prompt);
         } catch (error) {
           console.error("Could not load anomaly report for Code Fixer:", error);
           setSpeechError(error instanceof Error ? error.message : "Could not load the anomaly report.");
@@ -2839,6 +2837,24 @@ export default function ChatWindow() {
       });
     }
   }
+
+  const sendMessageRef = useRef(sendMessage);
+  sendMessageRef.current = sendMessage;
+
+  useEffect(() => {
+    const pendingRun = pendingCodeAgentRunRef.current;
+    if (
+      !pendingRun ||
+      !hasSession ||
+      activeAgent !== "code" ||
+      !activeHistoryId ||
+      codeAgentAnomalyId !== pendingRun.anomalyId ||
+      loading
+    ) return;
+
+    pendingCodeAgentRunRef.current = null;
+    void sendMessageRef.current(pendingRun.prompt);
+  }, [activeAgent, activeHistoryId, codeAgentAnomalyId, hasSession, loading]);
 
   useEffect(() => {
     if (
