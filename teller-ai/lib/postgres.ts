@@ -112,6 +112,20 @@ async function ensureSchema() {
         )
       `);
       await getPool().query(`
+        CREATE TABLE IF NOT EXISTS teller_user_accounts (
+          user_id TEXT PRIMARY KEY,
+          plan_key TEXT NOT NULL DEFAULT 'free',
+          email TEXT NOT NULL DEFAULT '',
+          email_verified BOOLEAN NOT NULL DEFAULT FALSE,
+          first_name TEXT NOT NULL DEFAULT '',
+          surname TEXT NOT NULL DEFAULT '',
+          country TEXT NOT NULL DEFAULT '',
+          phone_country TEXT NOT NULL DEFAULT '',
+          phone_number TEXT NOT NULL DEFAULT '',
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `);
+      await getPool().query(`
         ALTER TABLE teller_user_accounts
           ADD COLUMN IF NOT EXISTS email TEXT NOT NULL DEFAULT '',
           ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT FALSE
@@ -143,20 +157,6 @@ async function ensureSchema() {
           usage_count INTEGER NOT NULL DEFAULT 0 CHECK (usage_count >= 0),
           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
           PRIMARY KEY (user_id, usage_date)
-        )
-      `);
-      await getPool().query(`
-        CREATE TABLE IF NOT EXISTS teller_user_accounts (
-          user_id TEXT PRIMARY KEY,
-          plan_key TEXT NOT NULL DEFAULT 'free',
-          email TEXT NOT NULL DEFAULT '',
-          email_verified BOOLEAN NOT NULL DEFAULT FALSE,
-          first_name TEXT NOT NULL DEFAULT '',
-          surname TEXT NOT NULL DEFAULT '',
-          country TEXT NOT NULL DEFAULT '',
-          phone_country TEXT NOT NULL DEFAULT '',
-          phone_number TEXT NOT NULL DEFAULT '',
-          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
       `);
       await getPool().query(`
@@ -232,6 +232,9 @@ async function ensureSchema() {
         CREATE INDEX IF NOT EXISTS teller_anomaly_events_status_last_seen_idx
         ON teller_anomaly_events (status, last_seen_at DESC)
       `);
+    }).catch((error: unknown) => {
+      globalForPostgres.tellerPostgresSchema = undefined;
+      throw error;
     });
   }
   await globalForPostgres.tellerPostgresSchema;

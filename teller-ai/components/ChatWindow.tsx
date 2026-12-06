@@ -3981,53 +3981,25 @@ export default function ChatWindow() {
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
               {!isIncognito && (
-                <>
-                  <button
-                    className="flex h-10 w-10 items-center justify-center rounded-md text-neutral-300 transition hover:bg-neutral-800 hover:text-white md:hidden"
-                    onClick={() => setIsSidebarOpen((s) => !s)}
-                    aria-label="Open chat sidebar"
-                    title="Open chat sidebar"
-                  >
-                    <PanelLeftOpen size={20} aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    className="flex h-10 w-10 items-center justify-center rounded-md text-neutral-400 transition hover:bg-neutral-800 hover:text-white md:hidden"
-                    onClick={() => {
-                      setIsSidebarOpen(true);
-                      setIsHistorySearchOpen(true);
-                    }}
-                    aria-label="Search chat history"
-                    title="Search chats"
-                  >
-                    <Search size={18} aria-hidden="true" />
-                  </button>
-                </>
+                <button
+                  className="flex h-10 w-10 items-center justify-center rounded-md text-neutral-300 transition hover:bg-neutral-800 hover:text-white md:hidden"
+                  onClick={() => setIsSidebarOpen((s) => !s)}
+                  aria-label="Open chat sidebar"
+                  title="Open chat sidebar"
+                >
+                  <PanelLeftOpen size={20} aria-hidden="true" />
+                </button>
               )}
               {!isIncognito && !isHistoryVisible && (
-                <>
-                  <button
-                    type="button"
-                    className="hidden h-10 w-10 items-center justify-center rounded-md text-neutral-300 transition hover:bg-neutral-800 hover:text-white md:inline-flex"
-                    onClick={() => setIsHistoryVisible(true)}
-                    aria-label="Show chat history"
-                    title="Show chat history"
-                  >
-                    <PanelLeftOpen size={20} aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    className="hidden h-10 w-10 items-center justify-center rounded-md text-neutral-400 transition hover:bg-neutral-800 hover:text-white md:inline-flex"
-                    onClick={() => {
-                      setIsHistoryVisible(true);
-                      setIsHistorySearchOpen(true);
-                    }}
-                    aria-label="Search chat history"
-                    title="Search chats"
-                  >
-                    <Search size={18} aria-hidden="true" />
-                  </button>
-                </>
+                <button
+                  type="button"
+                  className="hidden h-10 w-10 items-center justify-center rounded-md text-neutral-300 transition hover:bg-neutral-800 hover:text-white md:inline-flex"
+                  onClick={() => setIsHistoryVisible(true)}
+                  aria-label="Show chat history"
+                  title="Show chat history"
+                >
+                  <PanelLeftOpen size={20} aria-hidden="true" />
+                </button>
               )}
             </div>
             <div className="flex items-center gap-2">

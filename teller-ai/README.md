@@ -69,6 +69,8 @@ python3 -m pip install excel-mcp-server==2.3.9
 
 Set the server-only `EXCEL_MCP_COMMAND` to the installed `excel-mcp-server` executable (use its absolute path if it is not on the runtime `PATH`). Teller runs it over stdio with a temporary, workbook-only allowed directory and a 4 MB workbook limit. Workbook edits and creation require confirmation; `.xlsx` files are available in **File history** for download, further editing, or deletion. Uploaded `.xlsx` files are limited to 4 MB. The upstream server currently does not provide PDF export, so Excel MCP requests produce XLSX only. The app host must permit spawning the configured command and have the package installed in its runtime.
 
+For Render, create a **Docker** web service and set its **Root Directory** to `teller-ai`. The included `Dockerfile` installs Python and the PowerPoint MCP package in the same container as Next.js and sets `POWERPOINT_MCP_PYTHON_COMMAND`; no `.env.local` setting is needed in Render. Add the rest of the app's required server environment variables in the Render dashboard.
+
 The main Grope chat is a productivity orchestrator: it can combine Parallel research with the signed-in user's discovered Composio connectors, use results to guide later steps, and report completed work separately from actions waiting for confirmation. Signed-out users can still use public Parallel research, but do not have personal app connectors or account-scoped document/file actions; Grope offers to draft document content in chat instead.
 
 Daily image-generation limits are 5 for Free, 25 for Pro, and 30 for Business plans. Limits reset at midnight UTC. When the daily limit is reached, the chat reports that image generation is unavailable until tomorrow.

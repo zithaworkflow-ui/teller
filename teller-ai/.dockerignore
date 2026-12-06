@@ -1,0 +1,10 @@
+.env
+.env.*
+!.env.example
+.git
+.next
+.venv
+android
+node_modules
+npm-debug.log*
+*.tsbuildinfo
