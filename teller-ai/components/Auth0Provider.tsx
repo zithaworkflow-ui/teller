@@ -3,6 +3,7 @@
 import { Auth0Provider as Auth0SdkProvider, useAuth0 } from "@auth0/auth0-react";
 import type {
   AppState,
+  GetTokenSilentlyOptions,
   LogoutOptions,
   RedirectLoginOptions,
   User,
@@ -49,7 +50,7 @@ type AppAuth = {
   isLoading: boolean;
   loginWithRedirect: (options?: RedirectLoginOptions) => Promise<void>;
   logout: (options?: LogoutOptions) => Promise<void>;
-  getAccessTokenSilently: () => Promise<string>;
+  getAccessTokenSilently: (options?: GetTokenSilentlyOptions) => Promise<string>;
 };
 
 const AppAuthContext = createContext<AppAuth | null>(null);

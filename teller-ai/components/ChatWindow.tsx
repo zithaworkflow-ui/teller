@@ -2139,6 +2139,20 @@ export default function ChatWindow() {
     setIsToolsOpen(false);
   }
 
+  const fetchAccountHistoryResource = useCallback(async (url: string, token: string) => {
+    const fetchWithToken = (accessToken: string) => fetch(url, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      cache: "no-store",
+    });
+    let response = await fetchWithToken(token);
+    if (response.status === 401) {
+      const refreshedToken = await getAccessTokenSilently({ cacheMode: "off" });
+      response = await fetchWithToken(refreshedToken);
+      return { response, token: refreshedToken };
+    }
+    return { response, token };
+  }, [getAccessTokenSilently]);
+
   const loadGeneratedImages = useCallback(async (reset = false) => {
     if (!hasSession || generatedImageLoadingRef.current) return;
     generatedImageLoadingRef.current = true;
@@ -2149,21 +2163,27 @@ export default function ChatWindow() {
     try {
       const token = await getAccessTokenSilently();
       const offset = reset ? 0 : generatedImageOffsetRef.current;
-      const response = await fetch(`/api/account/images?offset=${offset}`, {
-        headers: { Authorization: `Bearer ${token}` },
-        cache: "no-store",
-      });
+      const { response, token: validToken } = await fetchAccountHistoryResource(
+        `/api/account/images?offset=${offset}`,
+        token,
+      );
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not load generated images.");
       if (!Array.isArray(data.images)) throw new Error("The image history response was invalid.");
 
       const imagesWithBlobs = await Promise.all(
         data.images.map(async (image: { id: string; historyId: string; createdAt: string }) => {
-          const imageResponse = await fetch(`/api/account/images/${encodeURIComponent(image.id)}`, {
-            headers: { Authorization: `Bearer ${token}` },
-          });
+          const { response: imageResponse } = await fetchAccountHistoryResource(
+            `/api/account/images/${encodeURIComponent(image.id)}`,
+            validToken,
+          );
           if (!imageResponse.ok) {
-            throw new Error(`Could not load image ${image.id}.`);
+            const imageError = await imageResponse.json().catch(() => null);
+            throw new Error(
+              imageError && typeof imageError.error === "string"
+                ? imageError.error
+                : `Could not load image ${image.id} (HTTP ${imageResponse.status}).`,
+            );
           }
           return { ...image, blob: await imageResponse.blob() };
         }),
@@ -2195,7 +2215,7 @@ export default function ChatWindow() {
       generatedImageLoadingRef.current = false;
       setIsGeneratedImagesLoading(false);
     }
-  }, [getAccessTokenSilently, hasSession]);
+  }, [fetchAccountHistoryResource, getAccessTokenSilently, hasSession]);
 
   const loadGeneratedFiles = useCallback(async (reset = false) => {
     if (!hasSession || generatedFileLoadingRef.current) return;
@@ -2206,10 +2226,10 @@ export default function ChatWindow() {
     try {
       const token = await getAccessTokenSilently();
       const offset = reset ? 0 : generatedFileOffsetRef.current;
-      const response = await fetch(`/api/account/files?offset=${offset}`, {
-        headers: { Authorization: `Bearer ${token}` },
-        cache: "no-store",
-      });
+      const { response } = await fetchAccountHistoryResource(
+        `/api/account/files?offset=${offset}`,
+        token,
+      );
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not load your files.");
       if (!Array.isArray(data.files)) throw new Error("The file history response was invalid.");
@@ -2225,7 +2245,7 @@ export default function ChatWindow() {
       generatedFileLoadingRef.current = false;
       setGeneratedFilesLoading(false);
     }
-  }, [getAccessTokenSilently, hasSession]);
+  }, [fetchAccountHistoryResource, getAccessTokenSilently, hasSession]);
 
   useEffect(() => {
     if (!isImageHistoryOpen || isAuthLoading || !isMounted) return;

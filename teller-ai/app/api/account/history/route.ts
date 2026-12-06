@@ -30,6 +30,37 @@ type StoredFile = {
   storagePath?: string;
 };
 
+const DOCUMENT_CONTENT_TYPES = new Set([
+  "application/pdf",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+]);
+
+function sanitizeDocumentFiles(value: unknown) {
+  if (!Array.isArray(value)) return undefined;
+  const files = value.flatMap((file) => {
+    if (typeof file !== "object" || file === null || Array.isArray(file)) return [];
+    const record = file as Record<string, unknown>;
+    if (
+      typeof record.id !== "string" ||
+      !/^[0-9a-f-]{36}$/i.test(record.id) ||
+      typeof record.fileName !== "string" ||
+      !record.fileName.trim() ||
+      typeof record.contentType !== "string" ||
+      !DOCUMENT_CONTENT_TYPES.has(record.contentType)
+    ) {
+      return [];
+    }
+    return [{
+      id: record.id,
+      fileName: record.fileName.slice(0, 200),
+      contentType: record.contentType,
+    }];
+  });
+  return files.length ? files.slice(0, 4) : undefined;
+}
+
 function sanitizeHistory(value: unknown[]) {
   return value
     .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
@@ -56,6 +87,7 @@ function sanitizeHistory(value: unknown[]) {
             .slice(-30)
             .map((message) => {
               const file = message.file;
+              const documentFiles = sanitizeDocumentFiles(message.documentFiles);
               const sanitizedFile =
                 file && typeof file === "object"
                   ? (() => {
@@ -94,6 +126,7 @@ function sanitizeHistory(value: unknown[]) {
                   /^[a-f0-9]{64}$/i.test(message.codeAgentAnomalyId)
                   ? { codeAgentAnomalyId: message.codeAgentAnomalyId }
                   : {}),
+                ...(documentFiles ? { documentFiles } : {}),
                 ...(sanitizedFile ? { file: sanitizedFile } : {}),
                 ...(typeof message.imageStoragePath === "string" && message.imageStoragePath.startsWith("postgres:")
                   ? { imageStoragePath: message.imageStoragePath.slice(0, 100) }

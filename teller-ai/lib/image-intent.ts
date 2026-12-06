@@ -32,7 +32,7 @@ export async function classifyImageGenerationIntent(
       },
     ],
     temperature: 0,
-    max_tokens: 64,
+    max_tokens: 256,
     stream: false,
   }, process.env.NVIDIA_CLASSIFIER_MODEL?.trim() || NVIDIA_KIMI_K3_1_PRO_MODEL);
 
