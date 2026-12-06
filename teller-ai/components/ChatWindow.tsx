@@ -86,6 +86,24 @@ const IMAGE_PROMPT_TEMPLATES = [
     alt: "Small retro pixel-art character",
     prompt: "Create a charming low-resolution pixel-art illustration of the requested subject, using crisp square pixels, a limited color palette, and a nostalgic retro-game look.",
   },
+  {
+    label: "Cinematic realism",
+    thumbnail: "/image-templates/cinematic-realism.svg",
+    alt: "Cinematic subject beneath dramatic light",
+    prompt: "Create a cinematic, photorealistic image of the requested subject with dramatic directional lighting, realistic textures, a shallow depth of field, and a polished film-still composition.",
+  },
+  {
+    label: "Clay 3D character",
+    thumbnail: "/image-templates/clay-3d.svg",
+    alt: "Friendly colorful clay-style character",
+    prompt: "Create a friendly 3D clay character illustration of the requested subject, using soft rounded forms, subtle fingerprints and clay texture, warm studio lighting, and a clean colorful background.",
+  },
+  {
+    label: "Watercolor artwork",
+    thumbnail: "/image-templates/watercolor.svg",
+    alt: "Soft watercolor landscape",
+    prompt: "Create a delicate watercolor artwork of the requested subject, using translucent washes, visible paper texture, soft color blooms, organic brush strokes, and a gently imperfect handcrafted look.",
+  },
 ] as const;
 
 const WRITE_PROMPT_TEMPLATES = [
@@ -4922,7 +4940,7 @@ export default function ChatWindow() {
                         className="max-h-64 max-w-full object-contain"
                       />
                     ) : (
-                      <span className="inline-flex max-w-full items-center gap-2 rounded-lg bg-blue-700/70 px-3 py-2 text-xs text-blue-100">
+                      <span className="inline-flex max-w-full items-center gap-2 rounded-lg border border-neutral-600 bg-neutral-700/80 px-3 py-2 text-xs text-neutral-100">
                         <Paperclip size={14} aria-hidden="true" />
                         <span className="truncate">{message.file.name}</span>
                       </span>
