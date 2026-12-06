@@ -3,7 +3,7 @@ FROM node:22-bookworm-slim
 ENV NODE_ENV=production \
     WORD_MCP_PYTHON_COMMAND=/opt/office-mcp-venv/bin/python \
     EXCEL_MCP_COMMAND=/opt/office-mcp-venv/bin/excel-mcp-server \
-    POWERPOINT_MCP_PYTHON_COMMAND=/opt/powerpoint-venv/bin/python
+    POWERPOINT_MCP_PYTHON_COMMAND=/opt/office-mcp-venv/bin/python
 
 WORKDIR /app
 
@@ -17,8 +17,6 @@ RUN apt-get update \
         'office-powerpoint-mcp-server==2.0.7' \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
-
-ENV POWERPOINT_MCP_PYTHON_COMMAND=/opt/office-mcp-venv/bin/python
 
 COPY --chown=node:node package.json package-lock.json ./
 RUN chown node:node /app

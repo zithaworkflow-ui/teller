@@ -69,6 +69,22 @@ python3 -m pip install excel-mcp-server==2.3.9
 
 Set the server-only `EXCEL_MCP_COMMAND` to the installed `excel-mcp-server` executable (use its absolute path if it is not on the runtime `PATH`). Teller runs it over stdio with a temporary, workbook-only allowed directory and a 4 MB workbook limit. Workbook edits and creation require confirmation; `.xlsx` files are available in **File history** for download, further editing, or deletion. Uploaded `.xlsx` files are limited to 4 MB. The upstream server currently does not provide PDF export, so Excel MCP requests produce XLSX only. The app host must permit spawning the configured command and have the package installed in its runtime.
 
+### Publish the Docker image to Docker Hub
+
+Docker Hub stores container images; it does not run or host the app. The included `Dockerfile` installs the app and its Word, Excel, and PowerPoint MCP runtimes.
+
+1. Create a Docker Hub repository, then create a Docker Hub access token with permission to write to it.
+2. In the GitHub repository, add Actions secrets named `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`. Use the Docker Hub username and access token, not your Docker password.
+3. Open **Actions → Publish Docker image → Run workflow**. Enter the image name as `yourusername/teller-ai` (lowercase, namespace/repository). The workflow builds the Dockerfile and publishes both `latest` and a commit-SHA tag.
+4. Pull the published image on a machine that will run Docker:
+
+   ```bash
+   docker pull yourusername/teller-ai:latest
+   docker run --env-file .env.production -p 10000:10000 -e PORT=10000 yourusername/teller-ai:latest
+   ```
+
+   Create `.env.production` on that host with the required production environment variables. Do not put secrets in the image, the Docker Hub repository, or source control. Configure DNS, HTTPS, persistent database access, and any provider-specific networking on the machine or hosting service that runs the container.
+
 For Render, create a **Docker** web service and set its **Root Directory** to `teller-ai`. The included `Dockerfile` installs Python and the PowerPoint MCP package in the same container as Next.js and sets `POWERPOINT_MCP_PYTHON_COMMAND`; no `.env.local` setting is needed in Render. Add the rest of the app's required server environment variables in the Render dashboard.
 
 The main Grope chat is a productivity orchestrator: it can combine Parallel research with the signed-in user's discovered Composio connectors, use results to guide later steps, and report completed work separately from actions waiting for confirmation. Signed-out users can still use public Parallel research, but do not have personal app connectors or account-scoped document/file actions; Grope offers to draft document content in chat instead.

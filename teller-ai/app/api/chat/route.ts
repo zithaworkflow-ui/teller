@@ -2069,6 +2069,9 @@ export async function POST(req: Request) {
 
     const latestMessage = messages[messages.length - 1];
     const latestContent = typeof latestMessage?.content === "string" ? latestMessage.content : "";
+    const excelMcpRequested = inferDocumentIntent(latestContent) &&
+      /\b(?:excel|spreadsheet|workbook|worksheet|xlsx)\b/i.test(latestContent) &&
+      isExcelMcpConfigured();
     const historyId = typeof body.historyId === "string" && body.historyId.length <= 100
       ? body.historyId
       : null;
@@ -2323,15 +2326,21 @@ export async function POST(req: Request) {
           req.signal,
           thinkOutputTokenLimit,
         );
-        const documentMessages = messages.map((message: Record<string, unknown>, index: number) => (
-          index === messages.length - 1
-            ? {
-                ...message,
-                content: `${latestContent}\n\nImage description for the document: ${imageDescription}`,
-                documentImageDescription: imageDescription,
-              }
-            : message
-        ));
+        const documentMessages: ParallelChatMessage[] = messages.map((
+          message: Record<string, unknown>,
+          index: number,
+        ) => ({
+          ...message,
+          role: typeof message.role === "string" ? message.role : "user",
+          content: index === messages.length - 1
+            ? `${latestContent}\n\nImage description for the document: ${imageDescription}`
+            : typeof message.content === "string"
+              ? message.content
+              : null,
+          ...(index === messages.length - 1
+            ? { documentImageDescription: imageDescription }
+            : {}),
+        }));
         return createResearchResponse(
           documentMessages,
           userId,
