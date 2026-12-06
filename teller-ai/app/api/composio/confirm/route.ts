@@ -5,7 +5,8 @@ import { executeComposioChatTool } from "@/lib/composio";
 import {
   DocumenteroError,
   executeDocumenteroTool,
-  extractDocumenteroDownloadUrl,
+  extractDocumenteroGeneratedFile,
+  getSafeDocumenteroOutputFilename,
 } from "@/lib/documentero";
 import {
   createOfficeWordDocuments,
@@ -73,22 +74,46 @@ export async function POST(req: Request) {
         return NextResponse.json({ error: "The pending document action is invalid." }, { status: 400 });
       }
 
+      const persistFileHistory = pendingAction.persistFileHistory === true;
+      if (
+        persistFileHistory &&
+        (typeof pendingAction.historyId !== "string" || pendingAction.historyId.length > 100)
+      ) {
+        return NextResponse.json({ error: "The pending document action is invalid." }, { status: 400 });
+      }
+
       const result = await executeDocumenteroTool(
         "DOCUMENTERO_GENERATE_DOCUMENT",
-        pendingAction.arguments,
+        { ...pendingAction.arguments, embed: true },
       );
-      const downloadUrl = extractDocumenteroDownloadUrl(result);
-      const serializedResult = JSON.stringify(result);
-      const resultText = serializedResult.length > 16_000
-        ? `${serializedResult.slice(0, 16_000)}\n[Result truncated]`
-        : serializedResult;
+      const generatedFile = extractDocumenteroGeneratedFile(result);
+      if (!generatedFile) {
+        throw new DocumenteroError("Documentero did not return valid embedded file content.");
+      }
+      const fileName = getSafeDocumenteroOutputFilename(
+        pendingAction.fileName || generatedFile.fileName,
+        generatedFile.fileName,
+      );
+      const id = persistFileHistory && pendingAction.historyId
+        ? await saveUserChatMedia(
+          userId,
+          pendingAction.historyId,
+          `documentero:${fileName}`,
+          generatedFile.contentType,
+          generatedFile.data,
+        )
+        : null;
 
       return NextResponse.json({
-        message: downloadUrl
-          ? "The document was generated."
-          : "Document generation completed, but no download link was returned.",
-        ...(downloadUrl ? { downloadUrl } : {}),
-        result: resultText,
+        message: id
+          ? "The document was generated and saved to file history."
+          : "The document was generated.",
+        files: [{
+          ...(id ? { id } : {}),
+          filename: fileName,
+          contentType: generatedFile.contentType,
+          ...(!id ? { base64: generatedFile.data.toString("base64") } : {}),
+        }],
       });
     }
 
@@ -156,7 +181,7 @@ export async function POST(req: Request) {
           ...(id ? { id } : {}),
           filename: excelFile.filename,
           contentType: excelFile.contentType,
-          base64: excelFile.data.toString("base64"),
+          ...(!id ? { base64: excelFile.data.toString("base64") } : {}),
         }],
       });
     }
@@ -202,7 +227,7 @@ export async function POST(req: Request) {
           ...(id ? { id } : {}),
           filename: file.filename,
           contentType: file.contentType,
-          base64: file.data.toString("base64"),
+          ...(!id ? { base64: file.data.toString("base64") } : {}),
         };
       }));
       return NextResponse.json({

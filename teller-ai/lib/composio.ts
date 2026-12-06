@@ -47,6 +47,9 @@ export type DocumenteroPendingAction = {
   provider: "documentero";
   toolName: "generate_document";
   arguments: JsonRecord;
+  fileName?: string;
+  historyId?: string | null;
+  persistFileHistory?: boolean;
 };
 
 export type OfficeWordPendingAction = {

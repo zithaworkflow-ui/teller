@@ -408,6 +408,123 @@ type ChatDocumentFile = {
   dataUrl?: string;
 };
 
+function getOfficeDocumentBrand(file: ChatDocumentFile) {
+  const fileName = file.fileName.toLowerCase();
+  if (
+    fileName.endsWith(".docx") ||
+    file.contentType === "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+  ) {
+    return { name: "Word", extension: "DOCX", monogram: "W", color: "bg-[#185ABD]" };
+  }
+  if (
+    fileName.endsWith(".xlsx") ||
+    file.contentType === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+  ) {
+    return { name: "Excel", extension: "XLSX", monogram: "X", color: "bg-[#217346]" };
+  }
+  if (
+    fileName.endsWith(".pptx") ||
+    file.contentType === "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+  ) {
+    return { name: "PowerPoint", extension: "PPTX", monogram: "P", color: "bg-[#D24726]" };
+  }
+  return null;
+}
+
+function DocumentFileBadge({ file }: { file: Pick<ChatDocumentFile, "fileName" | "contentType"> }) {
+  const brand = getOfficeDocumentBrand(file);
+  const extension = file.fileName.split(".").pop()?.toUpperCase();
+
+  return (
+    <div
+      role="img"
+      className="flex h-14 w-12 shrink-0 flex-col items-center justify-center gap-1 rounded-lg border border-neutral-700 bg-neutral-950"
+      aria-label={brand ? `Microsoft ${brand.name} ${brand.extension} file` : `${extension || "Document"} file`}
+    >
+      {brand ? (
+        <>
+          <span className={`flex h-7 w-7 items-center justify-center rounded-md text-sm font-bold text-white shadow-sm ${brand.color}`}>
+            {brand.monogram}
+          </span>
+          <span className="text-[9px] font-bold leading-none tracking-wide text-neutral-300">{brand.extension}</span>
+        </>
+      ) : (
+        <>
+          <FileText size={22} className="text-neutral-400" aria-hidden="true" />
+          {extension && <span className="text-[9px] font-bold leading-none tracking-wide text-neutral-300">{extension}</span>}
+        </>
+      )}
+    </div>
+  );
+}
+
+function ChatDocumentCard({
+  file,
+  onDownload,
+}: {
+  file: ChatDocumentFile;
+  onDownload: () => void;
+}) {
+  const [isDownloadMenuOpen, setIsDownloadMenuOpen] = useState(false);
+  const brand = getOfficeDocumentBrand(file);
+
+  return (
+    <article className="mb-3 flex max-w-full items-center gap-3 rounded-xl border border-neutral-700/80 bg-neutral-900/80 p-3 text-neutral-200 shadow-sm">
+      <DocumentFileBadge file={file} />
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-sm font-medium text-neutral-100" title={file.fileName}>{file.fileName}</p>
+        <p className="mt-1 text-xs text-neutral-400">
+          {brand ? `Microsoft ${brand.name} document` : "Document"}
+        </p>
+      </div>
+      <div
+        className="relative shrink-0"
+        onBlur={(event) => {
+          if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) {
+            setIsDownloadMenuOpen(false);
+          }
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") setIsDownloadMenuOpen(false);
+        }}
+      >
+        <button
+          type="button"
+          onClick={() => setIsDownloadMenuOpen((open) => !open)}
+          aria-label={`Download options for ${file.fileName}`}
+          aria-haspopup="menu"
+          aria-expanded={isDownloadMenuOpen}
+          className="inline-flex items-center gap-2 rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-2 text-xs font-medium text-neutral-100 transition hover:border-neutral-600 hover:bg-neutral-700"
+        >
+          <Download size={14} aria-hidden="true" />
+          <span>Download</span>
+          <ChevronDown size={14} aria-hidden="true" />
+        </button>
+        {isDownloadMenuOpen && (
+          <div
+            role="menu"
+            aria-label={`Download ${file.fileName}`}
+            className="absolute right-0 top-full z-30 mt-1 min-w-40 rounded-lg border border-neutral-700 bg-neutral-900 p-1 shadow-xl"
+          >
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setIsDownloadMenuOpen(false);
+                onDownload();
+              }}
+              className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm text-neutral-200 transition hover:bg-neutral-800 hover:text-white"
+            >
+              <Download size={14} aria-hidden="true" />
+              Download file
+            </button>
+          </div>
+        )}
+      </div>
+    </article>
+  );
+}
+
 type Theme = "auto" | "dark" | "light";
 type VoiceReplySegment = { text: string; duration: number };
 function getTellerGreeting() {
@@ -3066,6 +3183,7 @@ export default function ChatWindow() {
       if (!response.ok) throw new Error(data.error || "Could not complete the confirmed actions.");
       let documentFiles: ChatDocumentFile[] = [];
       if (
+        (action.type === "documentero.generate_document" && Array.isArray(data.files)) ||
         action.type === "office_word.create_document" ||
         action.type === "office_word.edit_document" ||
         action.type === "excel.create_workbook" ||
@@ -3082,38 +3200,36 @@ export default function ChatWindow() {
           if (
             typeof file.filename !== "string" ||
             typeof file.contentType !== "string" ||
-            typeof file.base64 !== "string" ||
+            (file.id === undefined && typeof file.base64 !== "string") ||
             (file.id !== undefined && typeof file.id !== "string")
           ) {
             throw new Error("The Word document response was invalid.");
           }
           const allowedContentType = file.contentType === "application/pdf" ||
             file.contentType === "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
-            file.contentType === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-          if (!allowedContentType || !/^[A-Za-z0-9+/]+={0,2}$/.test(file.base64)) {
+          file.contentType === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" ||
+          file.contentType === "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+          if (
+          !allowedContentType ||
+          (typeof file.base64 === "string" && !/^[A-Za-z0-9+/]+={0,2}$/.test(file.base64))
+          ) {
             throw new Error("The Word document response was invalid.");
           }
-          const binary = atob(file.base64);
-          const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
-          const documentBlob = new Blob([bytes], { type: file.contentType });
-          const downloadUrl = URL.createObjectURL(documentBlob);
-          const link = document.createElement("a");
-          link.href = downloadUrl;
-          link.download = file.filename;
-          link.click();
-          window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 1_000);
+          const dataUrl = typeof file.base64 === "string"
+          ? `data:${file.contentType};base64,${file.base64}`
+          : undefined;
           return {
             ...(typeof file.id === "string" ? { id: file.id } : {}),
             fileName: file.filename,
             contentType: file.contentType,
-            ...(typeof file.id === "string"
-              ? {}
-              : { dataUrl: `data:${file.contentType};base64,${file.base64}` }),
+          ...(!file.id && dataUrl ? { dataUrl } : {}),
           };
         });
       }
       const resultMessage = action.type === "documentero.generate_document"
-        ? `${data.message || "Document generation completed."}${typeof data.downloadUrl === "string" ? `\n\n[Download document](${data.downloadUrl})` : ""}`
+        ? documentFiles.length > 0
+          ? `${data.message || "Document generation completed."} ${documentFiles.map((file) => file.fileName).join(", ")}`
+          : `${data.message || "Document generation completed."}${typeof data.downloadUrl === "string" ? `\n\n[Download document](${data.downloadUrl})` : ""}`
         : action.type === "office_word.create_document" ||
             action.type === "office_word.edit_document" ||
             action.type === "excel.create_workbook" ||
@@ -4339,7 +4455,7 @@ export default function ChatWindow() {
               <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h1 id="generated-image-history-heading" className="text-2xl font-semibold text-white">File history</h1>
-                  <p className="mt-1 text-sm text-neutral-400">Your generated images and saved Word, Excel, and PDF files.</p>
+                  <p className="mt-1 text-sm text-neutral-400">Your generated images and saved Word, Excel, PowerPoint, and PDF files.</p>
                 </div>
                 <button
                   type="button"
@@ -4381,7 +4497,7 @@ export default function ChatWindow() {
                 </div>
               ) : generatedImages.length === 0 && generatedFiles.length === 0 && !generatedImagesError ? (
                 <p className="rounded-xl border border-dashed border-neutral-700 px-4 py-16 text-center text-neutral-400">
-                  No files yet. Generated images and Word, Excel, and PDF files will appear here.
+                  No files yet. Generated images and Word, Excel, PowerPoint, and PDF files will appear here.
                 </p>
               ) : generatedImages.length > 0 ? (
                 <>
@@ -4420,7 +4536,7 @@ export default function ChatWindow() {
 
               {generatedFiles.length > 0 && (
                 <section className="mt-8" aria-labelledby="generated-documents-heading">
-                  <h2 id="generated-documents-heading" className="mb-3 text-lg font-medium text-white">Word, Excel, and PDF files</h2>
+                  <h2 id="generated-documents-heading" className="mb-3 text-lg font-medium text-white">Word, Excel, PowerPoint, and PDF files</h2>
                   <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                     {generatedFiles.map((file) => {
                       const isWordDocument = file.contentType === "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
@@ -4429,7 +4545,7 @@ export default function ChatWindow() {
                         file.fileName.toLowerCase().endsWith(".xlsx");
                       return (
                         <article key={file.id} className="flex min-w-0 items-center gap-3 rounded-xl border border-neutral-800 bg-neutral-900 p-3">
-                          <FileText size={22} className="shrink-0 text-blue-300" aria-hidden="true" />
+                          <DocumentFileBadge file={file} />
                           <div className="min-w-0 flex-1">
                             <p className="truncate text-sm font-medium text-neutral-100">{file.fileName}</p>
                             <p className="mt-1 text-xs text-neutral-400">
@@ -4543,21 +4659,13 @@ export default function ChatWindow() {
                   </div>
                 )}
                 {message.documentFiles?.map((file) => (
-                  <div
+                  <ChatDocumentCard
                     key={`${file.id || file.fileName}-${index}`}
-                    className="mb-3 flex max-w-full items-center gap-2 rounded-lg border border-neutral-700 bg-neutral-900/70 px-3 py-2 text-sm text-neutral-200"
-                  >
-                    <FileText size={16} className="shrink-0 text-blue-300" aria-hidden="true" />
-                    <span className="min-w-0 flex-1 truncate">{file.fileName}</span>
-                    <button
-                      type="button"
-                      onClick={() => void downloadChatDocument(file).catch((error: unknown) => setSpeechError(getErrorMessage(error)))}
-                      className="inline-flex shrink-0 items-center gap-1 rounded px-2 py-1 text-xs hover:bg-neutral-700"
-                    >
-                      <Download size={13} aria-hidden="true" />
-                      Download
-                    </button>
-                  </div>
+                    file={file}
+                    onDownload={() => {
+                      void downloadChatDocument(file).catch((error: unknown) => setSpeechError(getErrorMessage(error)));
+                    }}
+                  />
                 ))}
                 {(message.imageUrl || message.imageSearchResults?.length) && (
                   <div className="mb-3">

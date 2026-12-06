@@ -14,12 +14,25 @@ const READ_ONLY_TOOL_NAMES = new Set([
   "list_templates",
   "get_template_fields",
 ]);
+const MAX_STORED_DOCUMENT_BYTES = 4 * 1024 * 1024;
+const DOCUMENT_CONTENT_TYPES: Record<string, string> = {
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  pdf: "application/pdf",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+};
 
 export type DocumenteroChatTool = {
   functionName: string;
   toolName: string;
   description: string;
   inputSchema: JsonRecord;
+};
+
+export type DocumenteroGeneratedFile = {
+  fileName: string;
+  contentType: string;
+  data: Buffer;
 };
 
 export class DocumenteroError extends Error {
@@ -157,35 +170,88 @@ export async function executeDocumenteroTool(
   }, signal);
 }
 
-export function extractDocumenteroDownloadUrl(value: unknown, depth = 0): string | null {
+export function extractDocumenteroGeneratedFile(
+  value: unknown,
+  depth = 0,
+): DocumenteroGeneratedFile | null {
   if (depth > 12) return null;
   if (typeof value === "string") {
     try {
-      const parsed: unknown = JSON.parse(value);
-      return extractDocumenteroDownloadUrl(parsed, depth + 1);
+      return extractDocumenteroGeneratedFile(JSON.parse(value), depth + 1);
     } catch {
-      try {
-        const url = new URL(value);
-        if (url.protocol === "https:" && !url.username && !url.password) return url.toString();
-      } catch {
-        return null;
-      }
+      return null;
     }
-    return null;
   }
   if (Array.isArray(value)) {
     for (const item of value) {
-      const url = extractDocumenteroDownloadUrl(item, depth + 1);
-      if (url) return url;
+      const file = extractDocumenteroGeneratedFile(item, depth + 1);
+      if (file) return file;
     }
     return null;
   }
   if (!isRecord(value)) return null;
 
-  for (const key of ["downloadUrl", "download_url", "downloadLink", "download_link", "url", "data", "content", "text"]) {
-    if (!(key in value)) continue;
-    const url = extractDocumenteroDownloadUrl(value[key], depth + 1);
-    if (url) return url;
+  if (
+    typeof value.fileName === "string" &&
+    typeof value.fileContent === "string" &&
+    typeof value.contentType === "string"
+  ) {
+    const rawExtension = typeof value.fileExtension === "string"
+      ? value.fileExtension
+      : value.fileName.split(".").pop() || "";
+    const extension = rawExtension.replace(/^\./, "").toLowerCase();
+    const expectedContentType = DOCUMENT_CONTENT_TYPES[extension];
+    const base64 = value.fileContent;
+    const maxBase64Length = Math.ceil(MAX_STORED_DOCUMENT_BYTES / 3) * 4;
+    if (
+      !expectedContentType ||
+      value.contentType !== expectedContentType ||
+      base64.length === 0 ||
+      base64.length > maxBase64Length ||
+      !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(base64)
+    ) return null;
+
+    const data = Buffer.from(base64, "base64");
+    if (data.length === 0 || data.length > MAX_STORED_DOCUMENT_BYTES) return null;
+
+    const fileName = value.fileName
+      .split(/[\\/]/)
+      .pop()
+      ?.replace(/[\u0000-\u001f\u007f]/g, "_")
+      .trim();
+    if (!fileName) return null;
+    return {
+      fileName: fileName.toLowerCase().endsWith(`.${extension}`)
+        ? fileName
+        : `${fileName}.${extension}`,
+      contentType: expectedContentType,
+      data,
+    };
+  }
+
+  for (const item of Object.values(value)) {
+    const file = extractDocumenteroGeneratedFile(item, depth + 1);
+    if (file) return file;
   }
   return null;
+}
+
+export function getSafeDocumenteroOutputFilename(requestedName: string, generatedName: string) {
+  const extension = generatedName.match(/\.([A-Za-z0-9]{1,8})$/)?.[1]?.toLowerCase();
+  if (!extension || !DOCUMENT_CONTENT_TYPES[extension]) {
+    throw new DocumenteroError("Documentero returned a file with an unsupported extension.");
+  }
+
+  const getSafeBaseName = (name: string) => name
+    .trim()
+    .split(/[\\/]/)
+    .pop()
+    ?.replace(/\.[A-Za-z0-9]{1,8}$/, "")
+    .normalize("NFKD")
+    .replace(/[^\w.-]+/g, "_")
+    .replace(/^\.+|\.+$/g, "")
+    .slice(0, 80)
+    .replace(/\.+$/g, "") || "";
+  const safeName = getSafeBaseName(requestedName) || getSafeBaseName(generatedName) || "document";
+  return `${safeName}.${extension}`;
 }

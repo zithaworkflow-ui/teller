@@ -1062,6 +1062,9 @@ export async function getUserChatFiles(userId: string, limit: number, offset: nu
           WHEN file_name LIKE 'office-word:%' THEN SUBSTRING(file_name FROM 13)
           WHEN file_name LIKE 'excel-mcp:%' THEN SUBSTRING(file_name FROM 11)
           WHEN file_name LIKE 'excel-upload:%' THEN SUBSTRING(file_name FROM 14)
+          WHEN file_name LIKE 'documentero:%' THEN SUBSTRING(file_name FROM 13)
+          WHEN file_name LIKE 'powerpoint-mcp:%' THEN SUBSTRING(file_name FROM 15)
+          WHEN file_name LIKE 'powerpoint-upload:%' THEN SUBSTRING(file_name FROM 19)
           ELSE file_name
         END AS file_name,
         content_type, file_size, created_at
@@ -1070,8 +1073,9 @@ export async function getUserChatFiles(userId: string, limit: number, offset: nu
         content_type IN (
           'application/pdf',
           'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-        ) OR LOWER(file_name) LIKE '%.pdf' OR LOWER(file_name) LIKE '%.docx' OR LOWER(file_name) LIKE '%.xlsx'
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+        ) OR LOWER(file_name) LIKE '%.pdf' OR LOWER(file_name) LIKE '%.docx' OR LOWER(file_name) LIKE '%.xlsx' OR LOWER(file_name) LIKE '%.pptx'
       )
       ORDER BY created_at DESC, id DESC
       LIMIT $2 OFFSET $3
@@ -1097,8 +1101,9 @@ export async function deleteUserChatFile(userId: string, mediaId: string) {
         content_type IN (
           'application/pdf',
           'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-        ) OR LOWER(file_name) LIKE '%.pdf' OR LOWER(file_name) LIKE '%.docx' OR LOWER(file_name) LIKE '%.xlsx'
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+        ) OR LOWER(file_name) LIKE '%.pdf' OR LOWER(file_name) LIKE '%.docx' OR LOWER(file_name) LIKE '%.xlsx' OR LOWER(file_name) LIKE '%.pptx'
       )
     `,
     [userId, mediaId],
