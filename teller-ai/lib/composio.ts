@@ -56,6 +56,11 @@ export type OfficeWordPendingAction = {
   provider: "office_word";
   toolName: "create_document" | "edit_document";
   arguments: JsonRecord;
+  images?: Array<{
+    contentType: string;
+    dataBase64: string;
+    caption?: string;
+  }>;
   historyId: string | null;
   persistFileHistory: boolean;
 };

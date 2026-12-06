@@ -2,11 +2,14 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import sharp from "sharp";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
 const MAX_DOCUMENT_CHARS = 24_000;
 const MAX_DOCUMENT_BYTES = 4 * 1024 * 1024;
+const MAX_DOCUMENT_IMAGE_BYTES = 3 * 1024 * 1024;
+const MAX_DOCUMENT_IMAGES = 3;
 const DOCX_CONTENT_TYPE =
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 const PDF_CONTENT_TYPE = "application/pdf";
@@ -26,8 +29,14 @@ type OfficeWordFile = {
 };
 type InlineFormat = { start: number; end: number; bold?: boolean; italic?: boolean };
 
+export type OfficeWordImage = {
+  data: Buffer;
+  contentType: string;
+  caption?: string;
+};
+
 export class OfficeWordError extends Error {
-  constructor(message: string) {
+  constructor(message: string, readonly userFacingMessage?: string) {
     super(message);
     this.name = "OfficeWordError";
   }
@@ -208,9 +217,10 @@ async function addMarkdownContent(
   filename: string,
   content: string,
   signal?: AbortSignal,
+  initialParagraphIndex = 1,
 ) {
   const lines = content.split(/\r?\n/);
-  let paragraphIndex = 1;
+  let paragraphIndex = initialParagraphIndex;
   let tableIndex = 0;
 
   for (let index = 0; index < lines.length;) {
@@ -355,6 +365,7 @@ export async function createOfficeWordDocuments(
   title: string,
   content: string,
   formats: OfficeWordFormat[],
+  images: OfficeWordImage[] = [],
   signal?: AbortSignal,
 ): Promise<OfficeWordFile[]> {
   const cleanTitle = title.trim().slice(0, 160);
@@ -365,7 +376,14 @@ export async function createOfficeWordDocuments(
     !cleanContent ||
     cleanContent.length > MAX_DOCUMENT_CHARS ||
     requestedFormats.length === 0 ||
-    requestedFormats.some((format) => format !== "docx" && format !== "pdf")
+    requestedFormats.some((format) => format !== "docx" && format !== "pdf") ||
+    images.length > MAX_DOCUMENT_IMAGES ||
+    images.some((image) => (
+      !Buffer.isBuffer(image.data) ||
+      image.data.length === 0 ||
+      image.data.length > MAX_DOCUMENT_IMAGE_BYTES ||
+      !["image/jpeg", "image/png", "image/webp"].includes(image.contentType)
+    ))
   ) {
     throw new OfficeWordError("The requested Word document title, content, or format is invalid.");
   }
@@ -381,7 +399,39 @@ export async function createOfficeWordDocuments(
       signal,
     );
     await addFormattedParagraph(client, filename, cleanTitle, 0, { headingLevel: 1 }, signal);
-    await addMarkdownContent(client, filename, cleanContent, signal);
+    for (const [index, image] of images.entries()) {
+      signal?.throwIfAborted();
+      const imageName = `${randomUUID()}.jpg`;
+      const imagePath = join(workspace, imageName);
+      const jpeg = await sharp(image.data)
+        .rotate()
+        .resize({ width: 1600, height: 1600, fit: "inside", withoutEnlargement: true })
+        .jpeg({ quality: 86 })
+        .toBuffer();
+      await writeFile(imagePath, jpeg, { mode: 0o600, flag: "wx" });
+      await callOfficeWordTool(
+        client,
+        "add_picture",
+        { filename, image_path: imageName, width: 6 },
+        "add an image to the document",
+        signal,
+      );
+      const caption = image.caption?.trim().slice(0, 300) || `Figure ${index + 1}`;
+      await callOfficeWordTool(
+        client,
+        "add_paragraph",
+        { filename, text: caption, style: "Caption" },
+        "add an image caption",
+        signal,
+      );
+    }
+    await addMarkdownContent(
+      client,
+      filename,
+      cleanContent,
+      signal,
+      1 + images.length * 2,
+    );
 
     const files: OfficeWordFile[] = [];
     if (requestedFormats.includes("docx")) {

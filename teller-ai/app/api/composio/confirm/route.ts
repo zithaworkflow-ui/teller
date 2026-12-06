@@ -11,6 +11,7 @@ import {
 import {
   createOfficeWordDocuments,
   OfficeWordError,
+  type OfficeWordImage,
   type OfficeWordFormat,
 } from "@/lib/office-word-mcp";
 import {
@@ -193,6 +194,36 @@ export async function POST(req: Request) {
             (format): format is OfficeWordFormat => format === "docx" || format === "pdf",
           )
         : [];
+      const pendingImages = pendingAction.images ?? [];
+      const wordImages: OfficeWordImage[] = [];
+      let totalImageBytes = 0;
+      const supportedImageTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
+      if (Array.isArray(pendingImages)) {
+        for (const image of pendingImages) {
+          if (
+            !image ||
+            typeof image.dataBase64 !== "string" ||
+            !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(image.dataBase64) ||
+            !supportedImageTypes.has(image.contentType)
+          ) {
+            return NextResponse.json({ error: "The pending Word document image is invalid." }, { status: 400 });
+          }
+          const data = Buffer.from(image.dataBase64, "base64");
+          if (
+            data.length === 0 ||
+            data.length > 3 * 1024 * 1024 ||
+            data.toString("base64") !== image.dataBase64
+          ) {
+            return NextResponse.json({ error: "The pending Word document image is invalid." }, { status: 400 });
+          }
+          totalImageBytes += data.length;
+          wordImages.push({
+            data,
+            contentType: image.contentType,
+            ...(typeof image.caption === "string" ? { caption: image.caption.slice(0, 300) } : {}),
+          });
+        }
+      }
       if (
         (pendingAction.toolName !== "create_document" && pendingAction.toolName !== "edit_document") ||
         !pendingAction.arguments ||
@@ -202,6 +233,9 @@ export async function POST(req: Request) {
         formats.length < 1 ||
         formats.length > 2 ||
         outputFormats.length !== formats.length ||
+        !Array.isArray(pendingImages) ||
+        pendingImages.length > 3 ||
+        totalImageBytes > 9 * 1024 * 1024 ||
         typeof pendingAction.persistFileHistory !== "boolean" ||
         (pendingAction.persistFileHistory && !pendingAction.historyId)
       ) {
@@ -212,6 +246,7 @@ export async function POST(req: Request) {
         pendingAction.arguments.title,
         pendingAction.arguments.content,
         outputFormats,
+        wordImages,
       );
       const files = await Promise.all(officeWordFiles.map(async (file) => {
         const id = pendingAction.persistFileHistory && pendingAction.historyId

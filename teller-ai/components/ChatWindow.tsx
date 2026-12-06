@@ -2897,68 +2897,95 @@ export default function ChatWindow() {
       generatedImageStoragePath?: string,
       clarifyImageIntent = false,
     ) => {
-      const token = isAuthenticated ? await getAccessTokenSilently() : null;
-      const response = await fetch("/api/chat", {
+      let token = isAuthenticated ? await getAccessTokenSilently() : null;
+      const documentImageMessage = generatedImageAssistantMessage ||
+        [...chatMessages].reverse().find((message) => (
+          message.role === "assistant" && typeof message.imageStoragePath === "string"
+        ));
+      const documentImageStoragePath = documentImageMessage?.imageStoragePath;
+      const requestBody = JSON.stringify({
+        agent: requestAgent,
+        ...(requestAgent === "code"
+          ? {
+              anomalyReportId: [...chatMessages]
+                .reverse()
+                .find((message) => message.codeAgentAnomalyId)
+                ?.codeAgentAnomalyId ?? userMessage.codeAgentAnomalyId,
+            }
+          : {}),
+        thinkMode: requestThinkMode,
+        generatedImageHandled,
+        clarifyImageIntent,
+        historyId: requestHistoryId,
+        persistGeneratedFiles: isAuthenticated && !isIncognito,
+        messages: chatMessages.map((msg, index) => {
+          const isCurrentImage = msg === userMessage && msg.file?.type.startsWith("image/");
+          if (msg.file) {
+            return {
+              role: msg.role,
+              content: `${msg.content || ""}\n[Attachment: ${msg.file.name} (${msg.file.type}; ${msg.file.size} bytes)]`,
+              ...(isCurrentImage ? { imageUrl: msg.file.dataUrl } : {}),
+              ...(msg === userMessage && documentImageStoragePath
+                ? {
+                    documentImageStoragePath,
+                    ...(documentImageMessage?.imageDescription
+                      ? { documentImageDescription: documentImageMessage.imageDescription }
+                      : {}),
+                  }
+                : {}),
+              ...(msg === userMessage && /\.docx$/i.test(msg.file.name)
+                ? {
+                    officeWordDocument: {
+                      fileName: msg.file.name,
+                      dataUrl: msg.file.dataUrl,
+                    },
+                  }
+                : {}),
+              ...(msg === userMessage && /\.xlsx$/i.test(msg.file.name)
+                ? {
+                    excelDocument: {
+                      fileName: msg.file.name,
+                      ...(msg.file.mediaId
+                        ? { mediaId: msg.file.mediaId }
+                        : { dataUrl: msg.file.dataUrl }),
+                    },
+                  }
+                : {}),
+            };
+          }
+          return {
+            role: msg.role,
+            content: msg.imageDescription
+              ? `${msg.content}\nVisual details of the image: ${msg.imageDescription}`
+              : msg.content,
+            ...(msg === userMessage && documentImageStoragePath
+              ? {
+                  documentImageStoragePath,
+                  ...(documentImageMessage?.imageDescription
+                    ? { documentImageDescription: documentImageMessage.imageDescription }
+                    : {}),
+                }
+              : {}),
+            ...(askAboutGeneratedImage && index === chatMessages.length - 1
+              ? { imageStoragePath: generatedImageStoragePath }
+              : {}),
+          };
+        }),
+      });
+      const sendRequest = (accessToken: string | null) => fetch("/api/chat", {
         method: "POST",
         signal: requestController.signal,
         headers: {
           "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
         },
-        body: JSON.stringify({
-          agent: requestAgent,
-          ...(requestAgent === "code"
-            ? {
-                anomalyReportId: [...chatMessages]
-                  .reverse()
-                  .find((message) => message.codeAgentAnomalyId)
-                  ?.codeAgentAnomalyId ?? userMessage.codeAgentAnomalyId,
-              }
-            : {}),
-          thinkMode: requestThinkMode,
-          generatedImageHandled,
-          clarifyImageIntent,
-          historyId: requestHistoryId,
-          persistGeneratedFiles: isAuthenticated && !isIncognito,
-          messages: chatMessages.map((msg, index) => {
-            const isCurrentImage = msg === userMessage && msg.file?.type.startsWith("image/");
-            if (msg.file) {
-              return {
-                role: msg.role,
-                content: `${msg.content || ""}\n[Attachment: ${msg.file.name} (${msg.file.type}; ${msg.file.size} bytes)]`,
-                ...(isCurrentImage ? { imageUrl: msg.file.dataUrl } : {}),
-                ...(msg === userMessage && /\.docx$/i.test(msg.file.name)
-                  ? {
-                      officeWordDocument: {
-                        fileName: msg.file.name,
-                        dataUrl: msg.file.dataUrl,
-                      },
-                    }
-                  : {}),
-                ...(msg === userMessage && /\.xlsx$/i.test(msg.file.name)
-                  ? {
-                      excelDocument: {
-                        fileName: msg.file.name,
-                        ...(msg.file.mediaId
-                          ? { mediaId: msg.file.mediaId }
-                          : { dataUrl: msg.file.dataUrl }),
-                      },
-                    }
-                  : {}),
-              };
-            }
-            return {
-              role: msg.role,
-              content: msg.imageDescription
-                ? `${msg.content}\nVisual details of the image: ${msg.imageDescription}`
-                : msg.content,
-              ...(askAboutGeneratedImage && index === chatMessages.length - 1
-                  ? { imageStoragePath: generatedImageStoragePath }
-                : {}),
-            };
-          }),
-        }),
+        body: requestBody,
       });
+      let response = await sendRequest(token);
+      if (response.status === 401 && isAuthenticated) {
+        token = await getAccessTokenSilently({ cacheMode: "off" });
+        response = await sendRequest(token);
+      }
 
       const data = response.headers.get("content-type")?.includes("text/event-stream")
         ? await readResearchResponse(response, (sites) => {
