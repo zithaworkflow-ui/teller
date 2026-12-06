@@ -1131,6 +1131,19 @@ export async function getUserGeneratedImage(userId: string, mediaId: string) {
     : null;
 }
 
+export async function deleteUserGeneratedImage(userId: string, mediaId: string) {
+  await ensureSchema();
+  const result = await getPool().query(
+    `
+      DELETE FROM teller_chat_media
+      WHERE user_id = $1 AND id = $2 AND file_name = 'generated-image'
+        AND content_type LIKE 'image/%'
+    `,
+    [userId, mediaId],
+  );
+  return (result.rowCount || 0) > 0;
+}
+
 export async function saveUserUsage(userId: string, usageCount: number, usageMonth = currentUsageMonth()) {
   await ensureSchema();
   await getPool().query(

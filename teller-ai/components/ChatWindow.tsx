@@ -401,6 +401,15 @@ type GeneratedFile = {
   fileSize: number;
 };
 
+type FileHistoryPreviewItem =
+  | { key: string; kind: "image"; image: GeneratedImage }
+  | { key: string; kind: "file"; file: GeneratedFile };
+
+type HistoryFilePreviewState =
+  | { key: string; status: "loading" }
+  | { key: string; status: "ready"; url: string }
+  | { key: string; status: "error"; message: string };
+
 type ChatDocumentFile = {
   id?: string;
   fileName: string;
@@ -414,40 +423,46 @@ function getOfficeDocumentBrand(file: ChatDocumentFile) {
     fileName.endsWith(".docx") ||
     file.contentType === "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
   ) {
-    return { name: "Word", extension: "DOCX", monogram: "W", color: "bg-[#185ABD]" };
+    return { name: "Word", extension: "DOCX" };
   }
   if (
     fileName.endsWith(".xlsx") ||
     file.contentType === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
   ) {
-    return { name: "Excel", extension: "XLSX", monogram: "X", color: "bg-[#217346]" };
+    return { name: "Excel", extension: "XLSX" };
   }
   if (
     fileName.endsWith(".pptx") ||
     file.contentType === "application/vnd.openxmlformats-officedocument.presentationml.presentation"
   ) {
-    return { name: "PowerPoint", extension: "PPTX", monogram: "P", color: "bg-[#D24726]" };
+    return { name: "PowerPoint", extension: "PPTX" };
   }
   return null;
 }
 
-function DocumentFileBadge({ file }: { file: Pick<ChatDocumentFile, "fileName" | "contentType"> }) {
+function DocumentFileBadge({
+  file,
+  large = false,
+}: {
+  file: Pick<ChatDocumentFile, "fileName" | "contentType">;
+  large?: boolean;
+}) {
   const brand = getOfficeDocumentBrand(file);
   const extension = file.fileName.split(".").pop()?.toUpperCase();
+  const iconUrl = brand
+    ? `https://static2.sharepointonline.com/files/fabric/assets/item-types/96/${brand.extension.toLowerCase()}.svg`
+    : null;
 
   return (
     <div
       role="img"
-      className="flex h-14 w-12 shrink-0 flex-col items-center justify-center gap-1 rounded-lg border border-neutral-700 bg-neutral-950"
+      className={`flex shrink-0 flex-col items-center justify-center gap-1 rounded-lg border border-neutral-700 bg-neutral-950 ${
+        large ? "h-20 w-20" : "h-14 w-12"
+      }`}
       aria-label={brand ? `Microsoft ${brand.name} ${brand.extension} file` : `${extension || "Document"} file`}
     >
-      {brand ? (
-        <>
-          <span className={`flex h-7 w-7 items-center justify-center rounded-md text-sm font-bold text-white shadow-sm ${brand.color}`}>
-            {brand.monogram}
-          </span>
-          <span className="text-[9px] font-bold leading-none tracking-wide text-neutral-300">{brand.extension}</span>
-        </>
+      {iconUrl ? (
+        <Image src={iconUrl} alt="" width={96} height={96} unoptimized className="h-full w-full object-contain" />
       ) : (
         <>
           <FileText size={22} className="text-neutral-400" aria-hidden="true" />
@@ -1341,6 +1356,43 @@ export default function ChatWindow() {
   const [generatedFiles, setGeneratedFiles] = useState<GeneratedFile[]>([]);
   const [generatedFilesLoading, setGeneratedFilesLoading] = useState(false);
   const [generatedFilesHasMore, setGeneratedFilesHasMore] = useState(false);
+  const [selectedHistoryPreviewKey, setSelectedHistoryPreviewKey] = useState<string | null>(null);
+  const [historyFilePreviewState, setHistoryFilePreviewState] = useState<HistoryFilePreviewState | null>(null);
+  const [historyPreviewAttempt, setHistoryPreviewAttempt] = useState(0);
+  const historyPreviewItems = useMemo<FileHistoryPreviewItem[]>(() => [
+    ...generatedImages.map((image) => ({
+      key: `image:${image.id}`,
+      kind: "image" as const,
+      image,
+    })),
+    ...generatedFiles.map((file) => ({
+      key: `file:${file.id}`,
+      kind: "file" as const,
+      file,
+    })),
+  ].sort((a, b) => {
+    const timeDifference = new Date(
+      b.kind === "image" ? b.image.createdAt : b.file.createdAt,
+    ).getTime() - new Date(
+      a.kind === "image" ? a.image.createdAt : a.file.createdAt,
+    ).getTime();
+    return timeDifference || a.key.localeCompare(b.key);
+  }), [generatedFiles, generatedImages]);
+  const selectedHistoryPreview = historyPreviewItems.find(
+    (item) => item.key === selectedHistoryPreviewKey,
+  ) || null;
+  const selectedFilePreviewState = selectedHistoryPreview?.kind === "file" &&
+    historyFilePreviewState?.key === selectedHistoryPreview.key
+    ? historyFilePreviewState
+    : null;
+  const historyPreviewLoading = selectedHistoryPreview?.kind === "file" &&
+    (!selectedFilePreviewState || selectedFilePreviewState.status === "loading");
+  const historyPreviewError = selectedFilePreviewState?.status === "error"
+    ? selectedFilePreviewState.message
+    : "";
+  const historyPreviewUrl = selectedFilePreviewState?.status === "ready"
+    ? selectedFilePreviewState.url
+    : null;
   const generatedImageUrlsRef = useRef(new Set<string>());
   const generatedImageOffsetRef = useRef(0);
   const generatedImageLoadingRef = useRef(false);
@@ -2185,6 +2237,59 @@ export default function ChatWindow() {
     void loadGeneratedFiles(true);
   }, [isAuthLoading, isAuthenticated, isImageHistoryOpen, isMounted, loadGeneratedFiles, loadGeneratedImages]);
 
+  useEffect(() => {
+    if (selectedHistoryPreview?.kind !== "file") return;
+
+    const controller = new AbortController();
+    let previewObjectUrl: string | null = null;
+
+    void (async () => {
+      try {
+        const token = await getAccessTokenSilently();
+        const response = await fetch(
+          `/api/account/files/${encodeURIComponent(selectedHistoryPreview.file.id)}/preview`,
+          {
+            headers: { Authorization: `Bearer ${token}` },
+            cache: "no-store",
+            signal: controller.signal,
+          },
+        );
+        if (!response.ok) {
+          const data = await response.json().catch(() => ({})) as { error?: unknown };
+          throw new Error(typeof data.error === "string" ? data.error : "Could not preview this file.");
+        }
+        previewObjectUrl = URL.createObjectURL(await response.blob());
+        setHistoryFilePreviewState({
+          key: selectedHistoryPreview.key,
+          status: "ready",
+          url: previewObjectUrl,
+        });
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          setHistoryFilePreviewState({
+            key: selectedHistoryPreview.key,
+            status: "error",
+            message: getErrorMessage(error),
+          });
+        }
+      }
+    })();
+
+    return () => {
+      controller.abort();
+      if (previewObjectUrl) URL.revokeObjectURL(previewObjectUrl);
+    };
+  }, [getAccessTokenSilently, historyPreviewAttempt, selectedHistoryPreview]);
+
+  function selectHistoryPreview(item: FileHistoryPreviewItem) {
+    if (item.key === selectedHistoryPreviewKey) return;
+    setSelectedHistoryPreviewKey(item.key);
+    setHistoryPreviewAttempt(0);
+    setHistoryFilePreviewState(item.kind === "file"
+      ? { key: item.key, status: "loading" }
+      : null);
+  }
+
   function openGeneratedImageHistory() {
     setIsImageHistoryOpen(true);
     setIsToolsOpen(false);
@@ -2293,6 +2398,27 @@ export default function ChatWindow() {
     }
   }
 
+  async function deleteGeneratedImage(image: GeneratedImage) {
+    if (!window.confirm("Delete this generated image from file history? This cannot be undone.")) return;
+    try {
+      const token = await getAccessTokenSilently();
+      const response = await fetch(`/api/account/images/${encodeURIComponent(image.id)}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not delete this image.");
+      setGeneratedImages((current) => current.filter((item) => item.id !== image.id));
+      generatedImageUrlsRef.current.delete(image.imageUrl);
+      URL.revokeObjectURL(image.imageUrl);
+      setSelectedHistoryPreviewKey((current) => (
+        current === `image:${image.id}` ? null : current
+      ));
+    } catch (error) {
+      setGeneratedImagesError(getErrorMessage(error));
+    }
+  }
+
   async function deleteAccountFile(file: GeneratedFile) {
     if (!window.confirm(`Delete "${file.fileName}" from file history? This cannot be undone.`)) return;
     try {
@@ -2304,6 +2430,9 @@ export default function ChatWindow() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not delete this file.");
       setGeneratedFiles((current) => current.filter((item) => item.id !== file.id));
+      setSelectedHistoryPreviewKey((current) => (
+        current === `file:${file.id}` ? null : current
+      ));
     } catch (error) {
       setGeneratedImagesError(getErrorMessage(error));
     }
@@ -4450,12 +4579,12 @@ export default function ChatWindow() {
             </div>
           </section>
         ) : isImageHistoryOpen ? (
-          <section aria-labelledby="generated-image-history-heading" className="min-h-0 flex-1 overflow-y-auto p-4 modern-scroll">
-            <div className="mx-auto max-w-6xl">
-              <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+          <section aria-labelledby="generated-image-history-heading" className="min-h-0 flex-1 overflow-hidden p-4">
+            <div className="mx-auto flex h-full max-w-[1600px] flex-col">
+              <div className="mb-4 flex shrink-0 flex-wrap items-center justify-between gap-3">
                 <div>
                   <h1 id="generated-image-history-heading" className="text-2xl font-semibold text-white">File history</h1>
-                  <p className="mt-1 text-sm text-neutral-400">Your generated images and saved Word, Excel, PowerPoint, and PDF files.</p>
+                  <p className="mt-1 text-sm text-neutral-400">Your generated images and documents, together in one place.</p>
                 </div>
                 <button
                   type="button"
@@ -4467,7 +4596,7 @@ export default function ChatWindow() {
               </div>
 
               {generatedImagesError && (
-                <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-900/70 bg-rose-950/40 px-4 py-3 text-sm text-rose-200" role="alert">
+                <div className="mb-4 flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-900/70 bg-rose-950/40 px-4 py-3 text-sm text-rose-200" role="alert">
                   <span>{generatedImagesError}</span>
                   {!hasSession && (
                     <button type="button" onClick={() => loginWithRedirect({ appState: { returnTo: "/chat" } })} className="rounded-md bg-white px-3 py-1.5 font-medium text-neutral-950">
@@ -4490,128 +4619,223 @@ export default function ChatWindow() {
                 </div>
               )}
 
-              {isGeneratedImagesLoading && generatedImages.length === 0 && generatedFiles.length === 0 ? (
-                <div className="flex items-center justify-center gap-2 py-16 text-neutral-400" role="status">
-                  <LoaderCircle size={20} className="animate-spin" aria-hidden="true" />
-                  Loading your file history...
-                </div>
-              ) : generatedImages.length === 0 && generatedFiles.length === 0 && !generatedImagesError ? (
-                <p className="rounded-xl border border-dashed border-neutral-700 px-4 py-16 text-center text-neutral-400">
-                  No files yet. Generated images and Word, Excel, PowerPoint, and PDF files will appear here.
-                </p>
-              ) : generatedImages.length > 0 ? (
-                <>
-                  <h2 className="mb-3 text-lg font-medium text-white">Images</h2>
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                  {generatedImages.map((image) => (
-                    <article key={image.id} className="overflow-hidden rounded-xl border border-neutral-800 bg-neutral-900">
-                      <a href={image.imageUrl} target="_blank" rel="noreferrer" aria-label={`Open generated image from ${new Date(image.createdAt).toLocaleDateString()}`}>
-                        <img
-                          src={image.imageUrl}
-                          alt="Generated image"
-                          loading="lazy"
-                          className="aspect-square w-full bg-neutral-950 object-contain"
-                        />
-                      </a>
-                      <div className="flex items-center justify-between gap-2 px-3 py-2 text-xs text-neutral-400">
-                        <time dateTime={image.createdAt}>{new Date(image.createdAt).toLocaleString()}</time>
-                        <div className="flex shrink-0 items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => openGeneratedImageEditor(image)}
-                            className="rounded px-2 py-1 text-neutral-200 hover:bg-neutral-800"
-                          >
-                            Edit
-                          </button>
-                          <a href={image.imageUrl} download={`grope-generated-${image.id}.png`} className="rounded px-2 py-1 text-neutral-200 hover:bg-neutral-800">
-                            Download
-                          </a>
-                        </div>
-                      </div>
-                    </article>
-                  ))}
-                </div>
-                </>
-              ) : null}
-
-              {generatedFiles.length > 0 && (
-                <section className="mt-8" aria-labelledby="generated-documents-heading">
-                  <h2 id="generated-documents-heading" className="mb-3 text-lg font-medium text-white">Word, Excel, PowerPoint, and PDF files</h2>
-                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                    {generatedFiles.map((file) => {
-                      const isWordDocument = file.contentType === "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
-                        file.fileName.toLowerCase().endsWith(".docx");
-                      const isExcelWorkbook = file.contentType === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" ||
-                        file.fileName.toLowerCase().endsWith(".xlsx");
-                      return (
-                        <article key={file.id} className="flex min-w-0 items-center gap-3 rounded-xl border border-neutral-800 bg-neutral-900 p-3">
-                          <DocumentFileBadge file={file} />
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-sm font-medium text-neutral-100">{file.fileName}</p>
-                            <p className="mt-1 text-xs text-neutral-400">
-                              <time dateTime={file.createdAt}>{new Date(file.createdAt).toLocaleString()}</time>
-                              {" · "}
-                              {(file.fileSize / 1024).toFixed(0)} KB
-                            </p>
-                          </div>
-                          <div className="flex shrink-0 items-center gap-1">
-                            {(isWordDocument || isExcelWorkbook) && (
+              <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto modern-scroll lg:flex-row lg:overflow-hidden">
+                <div className="min-h-0 flex-1 lg:overflow-y-auto lg:pr-1 modern-scroll">
+                  {(isGeneratedImagesLoading || generatedFilesLoading) && historyPreviewItems.length === 0 ? (
+                    <div className="flex items-center justify-center gap-2 py-16 text-neutral-400" role="status">
+                      <LoaderCircle size={20} className="animate-spin" aria-hidden="true" />
+                      Loading your file history...
+                    </div>
+                  ) : historyPreviewItems.length === 0 && !generatedImagesError ? (
+                    <p className="rounded-xl border border-dashed border-neutral-700 px-4 py-16 text-center text-neutral-400">
+                      No files yet. Generated images and documents will appear here.
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
+                      {historyPreviewItems.map((item) => {
+                        const isSelected = selectedHistoryPreviewKey === item.key;
+                        if (item.kind === "image") {
+                          const { image } = item;
+                          return (
+                            <article key={item.key} className="relative min-w-0">
                               <button
                                 type="button"
-                                onClick={() => void editGeneratedOfficeFile(file)}
-                                className="rounded px-2 py-1 text-xs text-neutral-200 hover:bg-neutral-800"
+                                onClick={() => selectHistoryPreview(item)}
+                                aria-label={`Preview generated image from ${new Date(image.createdAt).toLocaleDateString()}`}
+                                aria-pressed={isSelected}
+                                className={`block w-full overflow-hidden rounded-xl border bg-neutral-900 text-left transition ${
+                                  isSelected ? "border-blue-400 ring-1 ring-blue-400/40" : "border-neutral-800 hover:border-neutral-600"
+                                }`}
                               >
-                                Edit
+                                <img
+                                  src={image.imageUrl}
+                                  alt="Generated image"
+                                  loading="lazy"
+                                  className="aspect-square w-full bg-neutral-950 object-contain"
+                                />
+                                <div className="px-3 py-2 text-xs text-neutral-400">
+                                  <time dateTime={image.createdAt}>{new Date(image.createdAt).toLocaleString()}</time>
+                                </div>
                               </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => void downloadAccountFile(file.id, file.fileName).catch((error: unknown) => setGeneratedImagesError(getErrorMessage(error)))}
-                              className="rounded px-2 py-1 text-xs text-neutral-200 hover:bg-neutral-800"
-                            >
-                              Download
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void deleteAccountFile(file)}
-                              className="rounded p-1.5 text-neutral-400 hover:bg-rose-950/60 hover:text-rose-300"
-                              aria-label={`Delete ${file.fileName}`}
-                              title="Delete from file history"
-                            >
-                              <Trash2 size={15} aria-hidden="true" />
-                            </button>
-                          </div>
-                        </article>
-                      );
-                    })}
-                  </div>
-                  {generatedFilesHasMore && (
-                    <div className="mt-5 text-center">
+                              <button
+                                type="button"
+                                onClick={() => void deleteGeneratedImage(image)}
+                                className="absolute right-2 top-2 rounded-lg border border-neutral-700 bg-neutral-950/90 p-2 text-neutral-300 transition hover:border-rose-700 hover:bg-rose-950 hover:text-rose-200"
+                                aria-label="Delete generated image"
+                                title="Delete from file history"
+                              >
+                                <Trash2 size={15} aria-hidden="true" />
+                              </button>
+                            </article>
+                          );
+                        }
+
+                        const { file } = item;
+                        return (
+                          <button
+                            key={item.key}
+                            type="button"
+                            onClick={() => selectHistoryPreview(item)}
+                            aria-label={`Preview ${file.fileName}`}
+                            aria-pressed={isSelected}
+                            className={`block min-w-0 overflow-hidden rounded-xl border bg-neutral-900 text-left transition ${
+                              isSelected ? "border-blue-400 ring-1 ring-blue-400/40" : "border-neutral-800 hover:border-neutral-600"
+                            }`}
+                          >
+                            <div className="flex aspect-square items-center justify-center bg-neutral-950">
+                              <DocumentFileBadge file={file} large />
+                            </div>
+                            <div className="min-w-0 px-3 py-2">
+                              <p className="truncate text-sm font-medium text-neutral-100" title={file.fileName}>{file.fileName}</p>
+                              <p className="mt-1 text-xs text-neutral-400">
+                                <time dateTime={file.createdAt}>{new Date(file.createdAt).toLocaleString()}</time>
+                                {" · "}
+                                {(file.fileSize / 1024).toFixed(0)} KB
+                              </p>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {(generatedImagesHasMore || generatedFilesHasMore) && (
+                    <div className="py-5 text-center">
                       <button
                         type="button"
-                        onClick={() => void loadGeneratedFiles()}
-                        disabled={generatedFilesLoading}
+                        onClick={() => {
+                          if (generatedImagesHasMore) void loadGeneratedImages();
+                          if (generatedFilesHasMore) void loadGeneratedFiles();
+                        }}
+                        disabled={isGeneratedImagesLoading || generatedFilesLoading}
                         className="rounded-lg border border-neutral-700 px-5 py-2.5 text-sm text-neutral-200 transition hover:bg-neutral-800 disabled:opacity-50"
                       >
-                        {generatedFilesLoading ? "Loading..." : "Load more documents"}
+                        {isGeneratedImagesLoading || generatedFilesLoading ? "Loading..." : "Load more"}
                       </button>
                     </div>
                   )}
-                </section>
-              )}
-
-              {generatedImagesHasMore && (
-                <div className="mt-6 text-center">
-                  <button
-                    type="button"
-                    onClick={() => void loadGeneratedImages()}
-                    disabled={isGeneratedImagesLoading}
-                    className="rounded-lg border border-neutral-700 px-5 py-2.5 text-sm text-neutral-200 transition hover:bg-neutral-800 disabled:opacity-50"
-                  >
-                    {isGeneratedImagesLoading ? "Loading..." : "Load more"}
-                  </button>
                 </div>
-              )}
+
+                <aside className="flex min-h-[22rem] flex-1 flex-col overflow-hidden rounded-xl border border-neutral-800 bg-neutral-900 lg:min-h-0 lg:w-[48%] lg:flex-none">
+                  <div className="flex shrink-0 items-center justify-between gap-3 border-b border-neutral-800 px-4 py-3">
+                    <div className="min-w-0">
+                      <h2 className="text-sm font-semibold text-neutral-100">Preview</h2>
+                      {selectedHistoryPreview && (
+                        <p className="mt-1 truncate text-xs text-neutral-400">
+                          {selectedHistoryPreview.kind === "file"
+                            ? selectedHistoryPreview.file.fileName
+                            : "Generated image"}
+                        </p>
+                      )}
+                    </div>
+                    {selectedHistoryPreview?.kind === "file" && (
+                      <DocumentFileBadge file={selectedHistoryPreview.file} />
+                    )}
+                  </div>
+
+                  <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-neutral-950">
+                    {!selectedHistoryPreview ? (
+                      <p className="px-6 text-center text-sm text-neutral-500">Select an image or file to preview it here.</p>
+                    ) : selectedHistoryPreview.kind === "image" ? (
+                      <img
+                        src={selectedHistoryPreview.image.imageUrl}
+                        alt="Selected generated image preview"
+                        className="h-full w-full object-contain"
+                      />
+                    ) : historyPreviewLoading ? (
+                      <div className="flex items-center gap-2 text-sm text-neutral-400" role="status">
+                        <LoaderCircle size={18} className="animate-spin" aria-hidden="true" />
+                        Preparing preview...
+                      </div>
+                    ) : historyPreviewError ? (
+                      <div className="flex flex-col items-center gap-3 px-5 text-center">
+                        <p className="text-sm text-rose-300" role="alert">{historyPreviewError}</p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setHistoryFilePreviewState({
+                              key: selectedHistoryPreview.key,
+                              status: "loading",
+                            });
+                            setHistoryPreviewAttempt((attempt) => attempt + 1);
+                          }}
+                          className="rounded-lg border border-neutral-700 px-3 py-1.5 text-xs text-neutral-200 hover:bg-neutral-800"
+                        >
+                          Retry preview
+                        </button>
+                      </div>
+                    ) : historyPreviewUrl ? (
+                      <iframe
+                        title={`Preview of ${selectedHistoryPreview.file.fileName}`}
+                        src={historyPreviewUrl}
+                        className="h-full w-full bg-white"
+                      />
+                    ) : (
+                      <p className="px-6 text-center text-sm text-neutral-500">Preview is unavailable for this file.</p>
+                    )}
+                  </div>
+
+                  {selectedHistoryPreview && (
+                    <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-neutral-800 px-4 py-3">
+                      {selectedHistoryPreview.kind === "image" ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => openGeneratedImageEditor(selectedHistoryPreview.image)}
+                            className="rounded-lg border border-neutral-700 px-3 py-2 text-xs text-neutral-200 hover:bg-neutral-800"
+                          >
+                            Edit
+                          </button>
+                          <a
+                            href={selectedHistoryPreview.image.imageUrl}
+                            download={`grope-generated-${selectedHistoryPreview.image.id}.png`}
+                            className="rounded-lg border border-neutral-700 px-3 py-2 text-xs text-neutral-200 hover:bg-neutral-800"
+                          >
+                            Download
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => void deleteGeneratedImage(selectedHistoryPreview.image)}
+                            className="rounded-lg border border-rose-900/70 px-3 py-2 text-xs text-rose-200 hover:bg-rose-950/60"
+                          >
+                            Delete
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          {(getOfficeDocumentBrand(selectedHistoryPreview.file)?.name === "Word" ||
+                            getOfficeDocumentBrand(selectedHistoryPreview.file)?.name === "Excel") && (
+                            <button
+                              type="button"
+                              onClick={() => void editGeneratedOfficeFile(selectedHistoryPreview.file)}
+                              className="rounded-lg border border-neutral-700 px-3 py-2 text-xs text-neutral-200 hover:bg-neutral-800"
+                            >
+                              Edit
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void downloadAccountFile(
+                              selectedHistoryPreview.file.id,
+                              selectedHistoryPreview.file.fileName,
+                            ).catch((error: unknown) => setGeneratedImagesError(getErrorMessage(error)))}
+                            className="rounded-lg border border-neutral-700 px-3 py-2 text-xs text-neutral-200 hover:bg-neutral-800"
+                          >
+                            Download
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void deleteAccountFile(selectedHistoryPreview.file)}
+                            className="rounded-lg border border-rose-900/70 px-3 py-2 text-xs text-rose-200 hover:bg-rose-950/60"
+                          >
+                            Delete
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </aside>
+              </div>
             </div>
           </section>
         ) : (
