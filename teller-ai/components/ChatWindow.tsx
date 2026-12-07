@@ -2866,6 +2866,20 @@ export default function ChatWindow() {
     const requestThinkMode = thinkMode;
     const thinkUsageLimitMessage = "Think mode uses two chats per response. Turn it off or upgrade your plan to continue.";
     const requestController = new AbortController();
+    let requestTimedOut = false;
+    const requestWatchdogMs = 5 * 60 * 1000;
+    const requestWatchdog = window.setTimeout(() => {
+      requestTimedOut = true;
+      setHistoryLoading(requestHistoryId, false);
+      setHistoryGeneratingImage(requestHistoryId, false);
+      setResearchSitesByHistory((previous) => {
+        if (!(requestHistoryId in previous)) return previous;
+        const next = { ...previous };
+        delete next[requestHistoryId];
+        return next;
+      });
+      requestController.abort();
+    }, requestWatchdogMs);
     requestControllersRef.current.set(requestHistoryId, requestController);
     setResearchSitesByHistory((previous) => ({ ...previous, [requestHistoryId]: [] }));
     const requestFile = imageEditReference ? null : hasSession ? pendingFile : null;
@@ -3288,7 +3302,23 @@ export default function ChatWindow() {
       }
     } catch (err) {
       if (requestController.signal.aborted) {
-        if (generatedImageAssistantMessage) {
+        if (requestTimedOut) {
+          const nextMessages: Message[] = [
+            ...updatedMessages,
+            {
+              ...(generatedImageAssistantMessage || {}),
+              role: "assistant",
+              content: generatedImageAssistantMessage
+                ? "Generated the image you requested, but the response took too long. Please try again."
+                : "The response took too long to finish. Please try again.",
+              file: null,
+              createdAt: Date.now(),
+            },
+          ];
+          if (activeHistoryIdRef.current === requestHistoryId) setMessages(nextMessages);
+          updateHistoryMessages(requestHistoryId, nextMessages, { agent: requestAgent });
+        }
+        if (generatedImageAssistantMessage && !requestTimedOut) {
           const nextMessages = [...updatedMessages, generatedImageAssistantMessage];
           if (activeHistoryIdRef.current === requestHistoryId) setMessages(nextMessages);
           updateHistoryMessages(requestHistoryId, nextMessages, { agent: requestAgent });
@@ -3311,6 +3341,7 @@ export default function ChatWindow() {
       if (activeHistoryIdRef.current === requestHistoryId) setMessages(nextMessages);
       updateHistoryMessages(requestHistoryId, nextMessages, { agent: requestAgent });
     } finally {
+      window.clearTimeout(requestWatchdog);
       if (requestControllersRef.current.get(requestHistoryId) === requestController) {
         requestControllersRef.current.delete(requestHistoryId);
       }
