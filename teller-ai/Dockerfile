@@ -11,7 +11,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends python3 python3-venv \
     && python3 -m venv /opt/office-mcp-venv \
     && /opt/office-mcp-venv/bin/pip install --no-cache-dir \
-        'mcp==1.30.0' \
+        'mcp==2.2.0' \
         'office-word-mcp-server==1.1.11' \
         'excel-mcp-server==2.3.9' \
         'office-powerpoint-mcp-server==2.0.7' \
