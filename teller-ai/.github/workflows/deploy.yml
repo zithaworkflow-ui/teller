@@ -1,7 +1,7 @@
 name: Build and Push to GHCR
 on:
   push:
-    branches: [ "teller-ai" ]
+    branches: [ "main" ]
 
 jobs:
   build-and-push:
@@ -22,4 +22,4 @@ jobs:
         with:
           context: .
           push: true
-          tags: ghcr.io/${{ github.repository_owner }}/Dockerfile:latest
+          tags: ghcr.io/${{ github.repository_owner }}/teller-ai/Dockerfile:latest
