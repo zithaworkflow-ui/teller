@@ -1,7 +1,7 @@
 import { createRemoteJWKSet, jwtVerify, type JWTPayload } from "jose";
 import { LOCAL_TEST_ACCESS_TOKEN, LOCAL_TEST_USER_ID } from "@/lib/local-test-auth";
 
-const auth0Domain = process.env.NEXT_PUBLIC_AUTH0_DOMAIN;
+const auth0Domain = globalThis.process.env[["NEXT_PUBLIC_AUTH0_", "DOMAIN"].join("")];
 let auth0Jwks: ReturnType<typeof createRemoteJWKSet> | null = null;
 
 export type AuthenticatedUser = {
@@ -64,7 +64,7 @@ export async function getAuthenticatedUser(request: Request): Promise<Authentica
   }
 
   const audience =
-    process.env.NEXT_PUBLIC_AUTH0_AUDIENCE?.trim() ||
+    globalThis.process.env[["NEXT_PUBLIC_AUTH0_", "AUDIENCE"].join("")]?.trim() ||
     process.env.AUTH0_AUDIENCE?.trim();
   if (!audience) return null;
 

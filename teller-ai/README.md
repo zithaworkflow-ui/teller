@@ -83,7 +83,7 @@ Docker Hub stores container images; it does not run or host the app. The include
    docker run --env-file .env.production -p 10000:10000 -e PORT=10000 yourusername/teller-ai:latest
    ```
 
-   Create `.env.production` on that host with the required production environment variables. Do not put secrets in the image, the Docker Hub repository, or source control. Configure DNS, HTTPS, persistent database access, and any provider-specific networking on the machine or hosting service that runs the container.
+   Create `.env.production` on that host with the required production environment variables, including `NEXT_PUBLIC_AUTH0_DOMAIN` and `NEXT_PUBLIC_AUTH0_CLIENT_ID`. Auth0 client settings are read when the container starts, so they can be supplied here without rebuilding the image. `NEXT_PUBLIC_AUTH0_AUDIENCE` and `NEXT_PUBLIC_AUTH0_CALLBACK_URL` are optional. Do not put secrets in the image, the Docker Hub repository, or source control. Configure DNS, HTTPS, persistent database access, and any provider-specific networking on the machine or hosting service that runs the container.
 
 For Render, create a **Docker** web service and set its **Root Directory** to `teller-ai`. The included `Dockerfile` installs Python and the PowerPoint MCP package in the same container as Next.js and sets `POWERPOINT_MCP_PYTHON_COMMAND`; no `.env.local` setting is needed in Render. Add the rest of the app's required server environment variables in the Render dashboard.
 

@@ -9,16 +9,18 @@ import type {
   User,
 } from "@auth0/auth0-react";
 import { useRouter } from "next/navigation";
-import { createContext, useCallback, useContext, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import GoogleLoginDialog from "@/components/GoogleLoginDialog";
 import ProfileSetupDialog from "@/components/ProfileSetupDialog";
 import { LOCAL_TEST_ACCESS_TOKEN, LOCAL_TEST_USER_ID } from "@/lib/local-test-auth";
 
-const domain = process.env.NEXT_PUBLIC_AUTH0_DOMAIN;
-const clientId = process.env.NEXT_PUBLIC_AUTH0_CLIENT_ID;
-const configuredCallbackUrl = process.env.NEXT_PUBLIC_AUTH0_CALLBACK_URL;
-const audience = process.env.NEXT_PUBLIC_AUTH0_AUDIENCE;
 const localSessionKey = "teller-local-test-session";
+type Auth0RuntimeConfig = {
+  domain: string | null;
+  clientId: string | null;
+  callbackUrl: string | null;
+  audience: string | null;
+};
 const localTestUser: User = {
   sub: LOCAL_TEST_USER_ID,
   name: "Local Test Account",
@@ -169,11 +171,53 @@ function LocalTestAuthProvider({ children }: { children: ReactNode }) {
   );
 }
 
-export function AppAuthProvider({ children }: { children: ReactNode }) {
-  if (process.env.NODE_ENV === "development") {
-    return <LocalTestAuthProvider>{children}</LocalTestAuthProvider>;
+function RuntimeAuth0Provider({ children }: { children: ReactNode }) {
+  const [configState, setConfigState] = useState<
+    | { status: "loading" }
+    | { status: "error" }
+    | { status: "ready"; config: Auth0RuntimeConfig }
+  >({ status: "loading" });
+
+  useEffect(() => {
+    const controller = new AbortController();
+    async function loadConfig() {
+      try {
+        const response = await fetch("/api/auth/config", {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (!response.ok) throw new Error(`Auth0 config request failed (${response.status}).`);
+        const config = (await response.json()) as Auth0RuntimeConfig;
+        setConfigState({ status: "ready", config });
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          console.error("Failed to load Auth0 runtime configuration:", error);
+          setConfigState({ status: "error" });
+        }
+      }
+    }
+
+    void loadConfig();
+    return () => controller.abort();
+  }, []);
+
+  if (configState.status === "loading") {
+    return (
+      <main className="m-auto max-w-xl p-8 text-center" role="status">
+        <p className="text-sm">Loading sign-in configuration...</p>
+      </main>
+    );
+  }
+  if (configState.status === "error") {
+    return (
+      <main className="m-auto max-w-xl p-8 text-center">
+        <h1 className="text-xl font-semibold">Unable to load sign-in configuration</h1>
+        <p className="mt-3 text-sm">Refresh the page or contact the site administrator.</p>
+      </main>
+    );
   }
 
+  const { domain, clientId, callbackUrl, audience } = configState.config;
   if (!domain || !clientId) {
     return (
       <main className="m-auto max-w-xl p-8 text-center">
@@ -186,7 +230,7 @@ export function AppAuthProvider({ children }: { children: ReactNode }) {
   }
 
   const redirectUri =
-    configuredCallbackUrl ||
+    callbackUrl ||
     (typeof window !== "undefined"
       ? `${window.location.origin}/`
       : "http://localhost:3000/");
@@ -212,4 +256,11 @@ export function AppAuthProvider({ children }: { children: ReactNode }) {
       <Auth0AppAuthBridge>{children}</Auth0AppAuthBridge>
     </Auth0SdkProvider>
   );
+}
+
+export function AppAuthProvider({ children }: { children: ReactNode }) {
+  if (process.env.NODE_ENV === "development") {
+    return <LocalTestAuthProvider>{children}</LocalTestAuthProvider>;
+  }
+  return <RuntimeAuth0Provider>{children}</RuntimeAuth0Provider>;
 }
