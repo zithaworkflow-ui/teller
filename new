@@ -1,0 +1,11 @@
+docker build \
+  -f teller-ai/Dockerfile \
+  --build-arg NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=your_clerk_publishable_key \
+  -t teller-ai \
+  ./teller-ai
+
+docker run --rm -p 3000:3000 \
+  -e AI_API_KEY=your_ai_provider_key \
+  -e CLERK_SECRET_KEY=your_clerk_secret_key \
+  -e NEXT_PUBLIC_APP_URL=http://localhost:3000 \
+  teller-ai
