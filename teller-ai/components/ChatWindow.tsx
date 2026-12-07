@@ -4000,7 +4000,7 @@ export default function ChatWindow() {
   }
 
   return (
-    <div data-theme={theme} className="flex h-screen select-none bg-neutral-900 text-white">
+    <div data-theme={theme} className="chat-viewport flex min-h-0 min-w-0 select-none overflow-hidden bg-neutral-900 text-white">
       <aside className={`fixed inset-y-0 left-0 z-40 w-72 transform border-r border-neutral-800 bg-neutral-900 p-4 transition-[transform,box-shadow,border-color] duration-300 ease-out hover:border-sky-400/20 hover:shadow-[4px_0_24px_rgba(56,189,248,0.08)] active:scale-[0.995] md:static md:translate-x-0 ${isHistoryVisible ? 'md:block' : 'md:hidden'} ${isSidebarOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0"}`} aria-hidden={!isSidebarOpen && true}>
         <div className="flex h-full flex-col">
           <div className="mb-4">

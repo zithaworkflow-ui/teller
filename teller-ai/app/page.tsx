@@ -7,14 +7,14 @@ const capabilities = ["Research", "Writing", "Ideas", "Code"];
 
 export default function HomePage() {
   return (
-    <main className="relative isolate min-h-screen overflow-hidden bg-black text-white">
+    <main className="relative isolate min-h-dvh overflow-hidden bg-black text-white">
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 overflow-hidden">
         <div className="absolute left-1/2 top-[-25rem] h-[52rem] w-[52rem] -translate-x-1/2 rounded-full bg-blue-500/[0.12] blur-[140px]" />
         <div className="absolute -left-48 top-[38rem] h-[32rem] w-[32rem] rounded-full bg-cyan-500/[0.05] blur-[140px]" />
         <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_12%,#000_76%)]" />
       </div>
 
-      <div className="mx-auto flex min-h-screen max-w-7xl flex-col px-5 sm:px-8">
+      <div className="mx-auto flex min-h-dvh max-w-7xl flex-col px-5 sm:px-8">
         <header className="flex items-center justify-between border-b border-white/[0.09] py-5">
           <Link href="/" aria-label="T home" className="flex items-center gap-3">
             <Image

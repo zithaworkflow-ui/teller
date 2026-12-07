@@ -18,7 +18,7 @@ export default function PricingPage() {
   }
 
   return (
-    <main className="min-h-screen bg-neutral-950 px-6 py-20 text-white">
+    <main className="min-h-dvh bg-neutral-950 px-6 py-20 text-white">
       <div className="mx-auto max-w-6xl">
         <div className="mb-12 text-center">
           <h1 className="text-4xl font-bold md:text-5xl">Pricing</h1>

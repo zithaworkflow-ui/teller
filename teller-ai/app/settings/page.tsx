@@ -550,11 +550,11 @@ export default function AccountSettingsPage() {
 
 
   if (isLoading) {
-    return <main className="min-h-screen bg-neutral-950 px-6 py-10 text-white">Loading account...</main>;
+    return <main className="min-h-dvh bg-neutral-950 px-6 py-10 text-white">Loading account...</main>;
   }
 
   return (
-    <main className="min-h-screen bg-neutral-950 px-6 py-10 text-white">
+    <main className="min-h-dvh bg-neutral-950 px-6 py-10 text-white">
       <div className="mx-auto max-w-3xl rounded-2xl border border-neutral-800 bg-neutral-900 p-8 shadow-xl">
         <div className="mb-6 flex items-center gap-4">
           <img
