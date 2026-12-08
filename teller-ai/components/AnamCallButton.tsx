@@ -24,19 +24,23 @@ function getResponseError(data: unknown, fallback: string) {
 }
 
 export default function AnamCallButton() {
-  const { getAccessTokenSilently } = useAppAuth();
+  const { getAccessTokenSilently, isAuthenticated } = useAppAuth();
   const clientRef = useRef<AnamClient | null>(null);
-  const [isPreparing, setIsPreparing] = useState(true);
+  const [isPreparing, setIsPreparing] = useState(false);
   const [isReady, setIsReady] = useState(false);
   const [isStarting, setIsStarting] = useState(false);
   const [isCalling, setIsCalling] = useState(false);
   const [isStopping, setIsStopping] = useState(false);
   const [error, setError] = useState("");
+  const [spotlightMask, setSpotlightMask] = useState("");
 
   useEffect(() => {
+    if (!isAuthenticated) return;
+
     let cancelled = false;
 
     async function prepareCall() {
+      setIsPreparing(true);
       try {
         const accessToken = await getAccessTokenSilently();
         const response = await fetch("/api/anam/session", {
@@ -76,12 +80,69 @@ export default function AnamCallButton() {
       const client = clientRef.current;
       clientRef.current = null;
       if (client) {
-        void client.stopStreaming().catch((stopError: unknown) => {
-          console.error("Could not stop the Anam video call during cleanup:", stopError);
-        });
+        void client.stopStreaming()
+          .catch((stopError: unknown) => {
+            console.error("Could not stop the Anam video call during cleanup:", stopError);
+          })
+          .finally(() => {
+            setIsCalling(false);
+            setSpotlightMask("");
+          });
       }
     };
-  }, [getAccessTokenSilently]);
+  }, [getAccessTokenSilently, isAuthenticated]);
+
+  useEffect(() => {
+    if (!isAuthenticated || !isCalling) return;
+
+    const updateSpotlight = () => {
+      const prompt = document.querySelector<HTMLElement>("[data-chat-user-prompt='true']");
+      if (!prompt) {
+        setSpotlightMask("");
+        return;
+      }
+
+      const bounds = prompt.getBoundingClientRect();
+      if (
+        bounds.bottom <= 0 ||
+        bounds.top >= window.innerHeight ||
+        bounds.right <= 0 ||
+        bounds.left >= window.innerWidth
+      ) {
+        setSpotlightMask("");
+        return;
+      }
+
+      const radiusX = bounds.width / 2 + 24;
+      const radiusY = bounds.height / 2 + 20;
+      const centerX = bounds.left + bounds.width / 2;
+      const centerY = bounds.top + bounds.height / 2;
+      setSpotlightMask(
+        `radial-gradient(ellipse ${radiusX}px ${radiusY}px at ${centerX}px ${centerY}px, transparent 0 82%, black 100%)`,
+      );
+    };
+
+    const frame = window.requestAnimationFrame(updateSpotlight);
+    window.addEventListener("resize", updateSpotlight);
+    document.addEventListener("scroll", updateSpotlight, true);
+    const messagesContainer = document.querySelector("[data-chat-messages='true']");
+    const observer = new MutationObserver(updateSpotlight);
+    if (messagesContainer) {
+      observer.observe(messagesContainer, {
+        attributes: true,
+        attributeFilter: ["data-chat-user-prompt"],
+        childList: true,
+        subtree: true,
+      });
+    }
+
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener("resize", updateSpotlight);
+      document.removeEventListener("scroll", updateSpotlight, true);
+      observer.disconnect();
+    };
+  }, [isAuthenticated, isCalling]);
 
   async function toggleCall() {
     const client = clientRef.current;
@@ -93,6 +154,7 @@ export default function AnamCallButton() {
       try {
         await client.stopStreaming();
         setIsCalling(false);
+        setSpotlightMask("");
       } catch (stopError) {
         console.error("Could not stop the Anam video call:", stopError);
         setError(getErrorMessage(stopError));
@@ -110,6 +172,7 @@ export default function AnamCallButton() {
       console.error("Could not start the Anam video call:", startError);
       setError(getErrorMessage(startError));
       setIsCalling(false);
+      setSpotlightMask("");
       try {
         await client.stopStreaming();
       } catch (stopError) {
@@ -120,15 +183,17 @@ export default function AnamCallButton() {
     }
   }
 
-  const buttonLabel = isPreparing
-    ? "Preparing AI video call"
-    : isStarting
-      ? "Starting AI video call"
-      : isStopping
-        ? "Ending AI video call"
-        : isCalling
-          ? "End AI video call"
-          : "Start AI video call";
+  const buttonLabel = !isAuthenticated
+    ? "Log in to use AI video call"
+    : isPreparing
+      ? "Preparing AI video call"
+      : isStarting
+        ? "Starting AI video call"
+        : isStopping
+          ? "Ending AI video call"
+          : isCalling
+            ? "End AI video call"
+            : "Start AI video call";
 
   return (
     <>
@@ -136,19 +201,21 @@ export default function AnamCallButton() {
         <button
           type="button"
           onClick={() => void toggleCall()}
-          disabled={isPreparing || isStarting || isStopping || !isReady}
-          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-colors disabled:cursor-wait disabled:opacity-60 sm:h-11 sm:w-11 ${
-            isCalling
-              ? "bg-blue-600 text-white hover:bg-blue-500"
-              : "bg-white text-neutral-950 hover:bg-neutral-200"
+          disabled={!isAuthenticated || isPreparing || isStarting || isStopping || !isReady}
+          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-60 sm:h-11 sm:w-11 ${
+            !isAuthenticated
+              ? "bg-neutral-800 text-neutral-500"
+              : isCalling
+                ? "bg-blue-600 text-white hover:bg-blue-500"
+                : "bg-white text-neutral-950 hover:bg-neutral-200"
           }`}
           aria-label={buttonLabel}
-          aria-pressed={isCalling}
+          aria-pressed={isAuthenticated && isCalling}
           title={error || buttonLabel}
         >
           {isPreparing || isStarting || isStopping ? (
             <LoaderCircle size={19} className="animate-spin" aria-hidden="true" />
-          ) : isCalling ? (
+          ) : isAuthenticated && isCalling ? (
             <PhoneOff size={19} aria-hidden="true" />
           ) : (
             <Video size={19} aria-hidden="true" />
@@ -164,15 +231,21 @@ export default function AnamCallButton() {
         )}
       </div>
 
-      {isCalling && (
+      {isAuthenticated && isCalling && (
         <div
           className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-[2px]"
+          style={{
+            maskImage: spotlightMask || undefined,
+            maskRepeat: "no-repeat",
+            WebkitMaskImage: spotlightMask || undefined,
+            WebkitMaskRepeat: "no-repeat",
+          }}
           aria-hidden="true"
         />
       )}
       <section
         className={`fixed bottom-24 right-3 z-[70] w-[min(90vw,24rem)] overflow-hidden rounded-2xl border border-white/10 bg-neutral-950 shadow-2xl ${
-          isCalling ? "block" : "hidden"
+          isAuthenticated && isCalling ? "block" : "hidden"
         }`}
         aria-label="AI video call"
       >

@@ -3870,6 +3870,10 @@ export default function ChatWindow() {
     (latestIndex, message, index) => message.role === "assistant" ? index : latestIndex,
     -1,
   );
+  const latestUserMessageIndex = messages.reduce(
+    (latestIndex, message, index) => message.role === "user" ? index : latestIndex,
+    -1,
+  );
   const isMainAgentWelcome = activeAgent === "teller" &&
     messages.every((message) => message.role !== "user");
   const shouldHideWelcomeGreeting = messages.some((message) => message.role === "user") &&
@@ -4940,6 +4944,7 @@ export default function ChatWindow() {
         <div className={`flex min-h-0 flex-1 flex-col ${isMainAgentWelcome ? "justify-center overflow-y-auto" : ""}`}>
         <div
           ref={messagesScrollRef}
+          data-chat-messages="true"
           className={`min-h-0 ${
             isMainAgentWelcome ? "flex-none overflow-visible" : "flex-1 overflow-y-auto"
           } p-4 modern-scroll`}
@@ -4949,6 +4954,7 @@ export default function ChatWindow() {
               shouldHideWelcomeGreeting && index === 0 ? null :
               <div
                 key={index}
+                data-chat-user-prompt={index === latestUserMessageIndex ? "true" : undefined}
                 className={message.role === "assistant"
                   ? `chat-assistant-message group min-w-0 w-full [overflow-wrap:anywhere] ${
                     isMainAgentWelcome ? "text-center" : ""
@@ -5071,7 +5077,7 @@ export default function ChatWindow() {
                   message.role === "user" && message.promptAction ? "flex items-start gap-2" : ""
                 } select-text`}>
                   {message.role === "user" && message.promptAction && (
-                    <span className="mt-1 shrink-0 text-sky-200" aria-hidden="true">
+                    <span className="mt-1 shrink-0 text-neutral-300" aria-hidden="true">
                       {message.promptAction === "image" ? (
                         <ImagePlus size={16} />
                       ) : message.promptAction === "write" ? (
@@ -5616,11 +5622,9 @@ export default function ChatWindow() {
                 >
                   <BrainCircuit size={21} strokeWidth={1.8} className="rotate-90" aria-hidden="true" />
                 </button>
-                {isAuthenticated && (
-                  <div className="order-6">
-                    <AnamCallButton />
-                  </div>
-                )}
+                <div className="order-6">
+                  <AnamCallButton />
+                </div>
                 <button
                   type="button"
                   onClick={() => loading ? stopActiveRequest() : void sendMessage()}
@@ -5636,7 +5640,7 @@ export default function ChatWindow() {
                 </div>
                 {selectedPrompt && (
                   <div className="mb-1 flex items-center gap-2 px-3 pt-1">
-                    <span className="inline-flex items-center gap-2 rounded-full border border-sky-400/30 bg-sky-400/10 px-3 py-1 text-xs font-medium text-sky-200">
+                    <span className="inline-flex items-center gap-2 rounded-full border border-neutral-600 bg-neutral-800 px-3 py-1 text-xs font-medium text-neutral-200">
                       <selectedPrompt.icon
                         size={14}
                         className={PROMPT_ACTION_ICON_COLORS[selectedPrompt.action]}
