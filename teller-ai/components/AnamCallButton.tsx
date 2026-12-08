@@ -139,8 +139,8 @@ export default function AnamCallButton() {
           disabled={isPreparing || isStarting || isStopping || !isReady}
           className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-colors disabled:cursor-wait disabled:opacity-60 sm:h-11 sm:w-11 ${
             isCalling
-              ? "bg-red-500 text-white hover:bg-red-400"
-              : "border border-emerald-400/30 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25"
+              ? "bg-blue-600 text-white hover:bg-blue-500"
+              : "bg-white text-neutral-950 hover:bg-neutral-200"
           }`}
           aria-label={buttonLabel}
           aria-pressed={isCalling}
@@ -164,6 +164,12 @@ export default function AnamCallButton() {
         )}
       </div>
 
+      {isCalling && (
+        <div
+          className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-[2px]"
+          aria-hidden="true"
+        />
+      )}
       <section
         className={`fixed bottom-24 right-3 z-[70] w-[min(90vw,24rem)] overflow-hidden rounded-2xl border border-white/10 bg-neutral-950 shadow-2xl ${
           isCalling ? "block" : "hidden"
@@ -176,15 +182,15 @@ export default function AnamCallButton() {
           playsInline
           className="aspect-[3/2] w-full bg-black object-cover"
         />
-        <div className="flex items-center justify-between gap-3 px-4 py-3">
-          <p className="text-sm text-neutral-200">
+        <div className="relative flex min-h-24 items-center justify-center px-14 py-4">
+          <p className="font-sans text-center text-3xl font-semibold leading-tight tracking-[-0.04em] text-neutral-200 sm:text-4xl">
             {isStarting ? "Connecting to Grope..." : "You’re talking with Grope"}
           </p>
           <button
             type="button"
             onClick={() => void toggleCall()}
             disabled={isStarting || isStopping}
-            className="rounded-full bg-red-500/15 p-2 text-red-200 transition hover:bg-red-500/25 disabled:opacity-50"
+            className="absolute right-4 rounded-full bg-blue-600 p-2 text-white transition hover:bg-blue-500 disabled:opacity-50"
             aria-label="End AI video call"
             title="End AI video call"
           >
