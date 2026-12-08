@@ -140,7 +140,7 @@ export default function AnamCallButton() {
           className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-colors disabled:cursor-wait disabled:opacity-60 sm:h-11 sm:w-11 ${
             isCalling
               ? "bg-red-500 text-white hover:bg-red-400"
-              : "border border-sky-300/30 bg-sky-400/10 text-sky-200 hover:bg-sky-400/20"
+              : "border border-emerald-400/30 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25"
           }`}
           aria-label={buttonLabel}
           aria-pressed={isCalling}
@@ -178,7 +178,7 @@ export default function AnamCallButton() {
         />
         <div className="flex items-center justify-between gap-3 px-4 py-3">
           <p className="text-sm text-neutral-200">
-            {isStarting ? "Connecting to Mia..." : "You’re talking with Mia"}
+            {isStarting ? "Connecting to Grope..." : "You’re talking with Grope"}
           </p>
           <button
             type="button"
