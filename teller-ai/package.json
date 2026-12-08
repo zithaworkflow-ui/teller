@@ -16,6 +16,7 @@
     "android:build": "CAP_SERVER_URL=\"${CAP_SERVER_URL:?Set CAP_SERVER_URL to the deployed app URL}\" cap sync android && cd android && ./gradlew bundleRelease"
   },
   "dependencies": {
+    "@anam-ai/js-sdk": "^4.30.1",
     "@auth0/auth0-react": "^2.24.1",
     "@capacitor/android": "^8.5.2",
     "@capacitor/cli": "^8.5.2",

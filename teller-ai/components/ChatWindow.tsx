@@ -1,6 +1,7 @@
 "use client";
 
 import { useAppAuth } from "@/components/Auth0Provider";
+import AnamCallButton from "@/components/AnamCallButton";
 import PayPalUpgradeButton from "@/components/PayPalUpgradeButton";
 import Image from "next/image";
 import {
@@ -5615,11 +5616,16 @@ export default function ChatWindow() {
                 >
                   <BrainCircuit size={21} strokeWidth={1.8} className="rotate-90" aria-hidden="true" />
                 </button>
+                {isAuthenticated && (
+                  <div className="order-6">
+                    <AnamCallButton />
+                  </div>
+                )}
                 <button
                   type="button"
                   onClick={() => loading ? stopActiveRequest() : void sendMessage()}
                   disabled={!loading && (isTranscribing || isImageTemplateLoading || (!input.trim() && !selectedImageTemplatePrompt && !pendingFile))}
-                  className={`order-6 flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-colors disabled:cursor-not-allowed disabled:bg-neutral-700 disabled:text-neutral-400 sm:h-11 sm:w-11 ${loading ? "bg-blue-600 text-white hover:bg-blue-500" : "bg-white text-neutral-950 hover:bg-neutral-200"}`}
+                  className={`order-7 flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-colors disabled:cursor-not-allowed disabled:bg-neutral-700 disabled:text-neutral-400 sm:h-11 sm:w-11 ${loading ? "bg-blue-600 text-white hover:bg-blue-500" : "bg-white text-neutral-950 hover:bg-neutral-200"}`}
                   aria-label={loading ? (isGeneratingImage ? "Stop image generation" : "Stop response") : "Send message"}
                   title={loading ? (isGeneratingImage ? "Stop image generation" : "Stop response") : "Send message"}
                 >
