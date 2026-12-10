@@ -21,6 +21,11 @@ import {
   type ExcelWorkbookFile,
 } from "@/lib/excel-mcp";
 import {
+  createPowerPointPresentation,
+  PowerPointMcpError,
+  type PowerPointFile,
+} from "@/lib/powerpoint-mcp";
+import {
   consumeComposioPendingAction,
   getComposioPendingAction,
   getOpenAnomalyEvent,
@@ -187,6 +192,46 @@ export async function POST(req: Request) {
       });
     }
 
+    if (pendingAction.provider === "powerpoint") {
+      if (
+        (pendingAction.toolName !== "create_presentation" &&
+          pendingAction.toolName !== "edit_presentation") ||
+        typeof pendingAction.arguments.title !== "string" ||
+        !Array.isArray(pendingAction.arguments.slides) ||
+        pendingAction.arguments.slides.length < 1 ||
+        pendingAction.arguments.slides.length > 30 ||
+        typeof pendingAction.persistFileHistory !== "boolean" ||
+        (pendingAction.persistFileHistory && !pendingAction.historyId)
+      ) {
+        return NextResponse.json({ error: "The pending PowerPoint action is invalid." }, { status: 400 });
+      }
+
+      const powerpointFile: PowerPointFile = await createPowerPointPresentation(
+        pendingAction.arguments.title,
+        pendingAction.arguments.slides,
+      );
+      const id = pendingAction.persistFileHistory && pendingAction.historyId
+        ? await saveUserChatMedia(
+            userId,
+            pendingAction.historyId,
+            `powerpoint-mcp:${powerpointFile.filename}`,
+            powerpointFile.contentType,
+            powerpointFile.data,
+          )
+        : null;
+      return NextResponse.json({
+        message: pendingAction.toolName === "edit_presentation"
+          ? "The revised PowerPoint presentation was created."
+          : "The PowerPoint presentation was created.",
+        files: [{
+          ...(id ? { id } : {}),
+          filename: powerpointFile.filename,
+          contentType: powerpointFile.contentType,
+          ...(!id ? { base64: powerpointFile.data.toString("base64") } : {}),
+        }],
+      });
+    }
+
     if (pendingAction.provider === "office_word") {
       const formats = pendingAction.arguments.formats;
       const outputFormats = Array.isArray(formats)
@@ -310,6 +355,8 @@ export async function POST(req: Request) {
           ? "Documentero could not confirm document generation. Ask to retry or request the connected-app fallback."
           : error instanceof OfficeWordError
             ? "Office Word could not create or revise the requested files. Check the server's Python/MCP configuration and try again."
+            : error instanceof PowerPointMcpError
+              ? "PowerPoint MCP could not create the requested presentation. Check the server's Python/MCP configuration and try again."
             : error instanceof ExcelMcpError
               ? "Excel MCP could not create or edit the workbook. Check the server's Excel MCP configuration and try again."
           : "The connected-app action could not be completed. Ask again to create a new confirmation.",

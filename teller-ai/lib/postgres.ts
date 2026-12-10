@@ -797,16 +797,41 @@ export async function getUserChatData(userId: string): Promise<UserChatData | nu
   };
 }
 
-export async function saveUserChatHistory(userId: string, history: unknown[]) {
+export async function saveUserChatHistory(
+  userId: string,
+  history: unknown[],
+  retainedHistoryIds: string[],
+) {
   await ensureSchema();
-  await getPool().query(
-    `
-      INSERT INTO teller_user_chat_data (user_id, usage_month, history, updated_at)
-      VALUES ($1, $2, $3::jsonb, NOW())
-      ON CONFLICT (user_id) DO UPDATE SET history = EXCLUDED.history, updated_at = NOW()
-    `,
-    [userId, currentUsageMonth(), JSON.stringify(history)],
-  );
+  const client = await getPool().connect();
+  try {
+    await client.query("BEGIN");
+    try {
+      await client.query(
+        `
+          INSERT INTO teller_user_chat_data (user_id, usage_month, history, updated_at)
+          VALUES ($1, $2, $3::jsonb, NOW())
+          ON CONFLICT (user_id) DO UPDATE SET history = EXCLUDED.history, updated_at = NOW()
+        `,
+        [userId, currentUsageMonth(), JSON.stringify(history)],
+      );
+      await client.query(
+        `
+          DELETE FROM teller_chat_media
+          WHERE user_id = $1
+            AND file_name LIKE 'parallel-image:%'
+            AND NOT (history_id = ANY($2::text[]))
+        `,
+        [userId, retainedHistoryIds],
+      );
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    }
+  } finally {
+    client.release();
+  }
 }
 
 export async function getUserMemories(userId: string): Promise<UserMemory[]> {
@@ -1022,6 +1047,26 @@ export async function getUserChatMedia(userId: string, mediaId: string) {
     : null;
 }
 
+export async function getUserSearchedImageCacheUsage(userId: string, historyId: string) {
+  await ensureSchema();
+  const result = await getPool().query<{
+    image_count: number;
+    total_bytes: string;
+  }>(
+    `
+      SELECT COUNT(*)::int AS image_count, COALESCE(SUM(file_size), 0)::text AS total_bytes
+      FROM teller_chat_media
+      WHERE user_id = $1 AND history_id = $2 AND file_name LIKE 'parallel-image:%'
+    `,
+    [userId, historyId],
+  );
+  const row = result.rows[0];
+  return {
+    imageCount: row?.image_count ?? 0,
+    totalBytes: Number(row?.total_bytes ?? 0),
+  };
+}
+
 export async function getUserGeneratedImages(userId: string, limit: number, offset: number) {
   await ensureSchema();
   const result = await getPool().query<{
@@ -1122,6 +1167,26 @@ export async function getUserGeneratedImage(userId: string, mediaId: string) {
       FROM teller_chat_media
       WHERE user_id = $1 AND id = $2 AND file_name = 'generated-image'
         AND content_type LIKE 'image/%'
+    `,
+    [userId, mediaId],
+  );
+  const row = result.rows[0];
+  return row
+    ? { contentType: row.content_type, mediaData: row.media_data }
+    : null;
+}
+
+export async function getUserChatImage(userId: string, mediaId: string) {
+  await ensureSchema();
+  const result = await getPool().query<{
+    content_type: string;
+    media_data: Buffer;
+  }>(
+    `
+      SELECT content_type, media_data
+      FROM teller_chat_media
+      WHERE user_id = $1 AND id = $2
+        AND content_type IN ('image/jpeg', 'image/png', 'image/webp')
     `,
     [userId, mediaId],
   );

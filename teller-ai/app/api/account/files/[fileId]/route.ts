@@ -29,20 +29,26 @@ export async function GET(
       file.contentType === "application/vnd.openxmlformats-officedocument.presentationml.presentation" ||
       file.fileName.toLowerCase().endsWith(".pptx");
     const isPdf = file.contentType === "application/pdf" || file.fileName.toLowerCase().endsWith(".pdf");
-    if (!isWordFile && !isExcelFile && !isPowerPointFile && !isPdf) return NextResponse.json({ error: "File not found." }, { status: 404 });
+    const isSearchedImage = file.fileName.startsWith("parallel-image:") &&
+      file.contentType === "image/jpeg";
+    if (!isWordFile && !isExcelFile && !isPowerPointFile && !isPdf && !isSearchedImage) {
+      return NextResponse.json({ error: "File not found." }, { status: 404 });
+    }
 
     const filename = file.fileName
-      .replace(/^(?:office-word|excel-mcp|excel-upload|documentero|powerpoint-mcp|powerpoint-upload):/, "")
+      .replace(/^(?:office-word|excel-mcp|excel-upload|documentero|powerpoint-mcp|powerpoint-upload|parallel-image):/, "")
       .replace(/[\r\n"]/g, "_");
     return new Response(new Uint8Array(file.mediaData), {
       headers: {
         "Content-Type": isPdf
           ? "application/pdf"
-          : isExcelFile
-            ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            : isPowerPointFile
-              ? "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-              : "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+          : isSearchedImage
+            ? "image/jpeg"
+            : isExcelFile
+              ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+              : isPowerPointFile
+                ? "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+                : "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         "Content-Disposition": `attachment; filename="${filename}"`,
         "Cache-Control": "private, no-store",
         "Content-Length": String(file.mediaData.length),

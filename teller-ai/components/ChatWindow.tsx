@@ -52,6 +52,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, ty
 import { encodeAudioChunksToWav } from "@/lib/recording-audio";
 import { getExplicitMemoryRequest } from "@/lib/user-memory";
 import { THINK_MODE_USAGE_COST } from "@/lib/plans";
+import { inferDocumentIntent } from "@/lib/document-intent";
 import { formatTextForSpeech, splitTextForSpeech } from "@/lib/voice-format";
 import {
   analyzeChatAnomalies,
@@ -171,6 +172,10 @@ type SearchedImageResult = {
   title: string;
   imageUrl: string;
   sourcePageUrl: string;
+  mediaId?: string;
+  fileName?: string;
+  fileSize?: number;
+  contentType?: "image/jpeg";
   width?: number;
   height?: number;
 };
@@ -185,7 +190,9 @@ type PendingAppAction = {
     | "office_word.create_document"
     | "office_word.edit_document"
     | "excel.create_workbook"
-    | "excel.edit_workbook";
+    | "excel.edit_workbook"
+    | "powerpoint.create_presentation"
+    | "powerpoint.edit_presentation";
   actions: Array<{
     toolSlug: string;
     description: string;
@@ -503,10 +510,15 @@ function ChatDocumentCard({
   const brand = getOfficeDocumentBrand(file);
 
   return (
-    <article className="mb-3 flex max-w-full items-center gap-3 rounded-xl border border-neutral-700/80 bg-neutral-900/80 p-3 text-neutral-200 shadow-sm">
+    <article className="mb-3 inline-flex w-fit max-w-full items-center gap-3 rounded-xl border border-neutral-700/80 bg-neutral-900/80 p-3 text-neutral-200 shadow-sm">
       <DocumentFileBadge file={file} />
       <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-medium text-neutral-100" title={file.fileName}>{file.fileName}</p>
+        <p
+          className="max-w-[min(30rem,calc(100vw-14rem))] truncate text-sm font-medium text-neutral-100"
+          title={file.fileName}
+        >
+          {file.fileName}
+        </p>
         <p className="mt-1 text-xs text-neutral-400">
           {brand ? `Microsoft ${brand.name} document` : "Document"}
         </p>
@@ -872,6 +884,31 @@ function getImageDownloadFilename(imageUrl: string, index: number) {
   return `grope-generated-${index + 1}.${extension === "jpeg" ? "jpg" : extension}`;
 }
 
+function getImageContentType(imageUrl: string) {
+  const contentType = imageUrl.match(/^data:(image\/(?:jpeg|png|webp));base64,/i)?.[1]?.toLowerCase();
+  return contentType === "image/jpeg" || contentType === "image/png" || contentType === "image/webp"
+    ? contentType
+    : "image/png";
+}
+
+function getImageDataSize(imageUrl: string) {
+  const encoded = imageUrl.match(/^data:image\/[^;,]+;base64,([A-Za-z0-9+/]+={0,2})$/i)?.[1] || "";
+  const padding = encoded.endsWith("==") ? 2 : encoded.endsWith("=") ? 1 : 0;
+  return Math.max(0, Math.floor(encoded.length * 3 / 4) - padding);
+}
+
+function getSearchedImageFilename(image: SearchedImageResult) {
+  if (image.fileName?.startsWith("parallel-image:")) {
+    return image.fileName.slice("parallel-image:".length);
+  }
+  const slug = image.title
+    .normalize("NFKD")
+    .replace(/[^\w.-]+/g, "_")
+    .replace(/^\.+|\.+$/g, "")
+    .slice(0, 80) || "web-image";
+  return `${slug}.jpg`;
+}
+
 function isSearchedImageResult(value: unknown): value is SearchedImageResult {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const image = value as Record<string, unknown>;
@@ -892,6 +929,24 @@ function isSearchedImageResult(value: unknown): value is SearchedImageResult {
       return false;
     }
   };
+  const hasCachedImage = image.mediaId !== undefined ||
+    image.fileName !== undefined ||
+    image.fileSize !== undefined ||
+    image.contentType !== undefined;
+  if (
+    hasCachedImage &&
+    (
+      typeof image.mediaId !== "string" ||
+      !/^[0-9a-f-]{36}$/i.test(image.mediaId) ||
+      typeof image.fileName !== "string" ||
+      !image.fileName.startsWith("parallel-image:") ||
+      typeof image.fileSize !== "number" ||
+      !Number.isInteger(image.fileSize) ||
+      image.fileSize < 1 ||
+      image.fileSize > 512 * 1024 ||
+      image.contentType !== "image/jpeg"
+    )
+  ) return false;
   return isHttpUrl(image.imageUrl) && isHttpUrl(image.sourcePageUrl);
 }
 
@@ -938,7 +993,9 @@ function isPendingAppAction(value: unknown): value is PendingAppAction {
       action.type === "office_word.create_document" ||
       action.type === "office_word.edit_document" ||
       action.type === "excel.create_workbook" ||
-      action.type === "excel.edit_workbook"
+      action.type === "excel.edit_workbook" ||
+      action.type === "powerpoint.create_presentation" ||
+      action.type === "powerpoint.edit_presentation"
     ) &&
     Array.isArray(action.actions) &&
     action.actions.length > 0 &&
@@ -2425,11 +2482,13 @@ export default function ChatWindow() {
         type: file.contentType,
         size: file.fileSize,
         dataUrl,
-        ...(file.fileName.toLowerCase().endsWith(".xlsx") ? { mediaId: file.id } : {}),
+        ...(/\.(?:xlsx|pptx)$/i.test(file.fileName) ? { mediaId: file.id } : {}),
       });
       setInput(/\.xlsx$/i.test(file.fileName)
         ? "Edit this Excel workbook: "
-        : "Edit this Word document: ");
+        : /\.pptx$/i.test(file.fileName)
+          ? "Edit this PowerPoint presentation: "
+          : "Edit this Word document: ");
       setIsImageHistoryOpen(false);
       setIsSidebarOpen(false);
     } catch (error) {
@@ -2845,10 +2904,12 @@ export default function ChatWindow() {
       setSpeechError("Open Code Fixer from an anomaly report in Account Settings.");
       return;
     }
+    const documentIntent = inferDocumentIntent(submittedMessage);
+    const explicitImageIntent = isExplicitImageGenerationRequest(submittedMessage) ||
+      isImageModificationPrompt(submittedMessage);
     const requestsImageGeneration = requestPromptAction === "image" ||
-      isExplicitImageGenerationRequest(submittedMessage) ||
-      isImageModificationPrompt(submittedMessage) ||
-      isImageGenerationPrompt(submittedMessage);
+      explicitImageIntent ||
+      (!documentIntent && isImageGenerationPrompt(submittedMessage));
     if (authReady && !hasSession && activeAgent === "teller" && requestsImageGeneration) {
       sessionStorage.setItem(PENDING_IMAGE_REQUEST_KEY, JSON.stringify({
         prompt: submittedMessage,
@@ -2931,11 +2992,18 @@ export default function ChatWindow() {
       clarifyImageIntent = false,
     ) => {
       let token = isAuthenticated ? await getAccessTokenSilently() : null;
-      const documentImageMessage = generatedImageAssistantMessage ||
+      const requestFileIsImage = requestFile?.type.startsWith("image/") === true;
+      const documentImageMessage = requestFileIsImage
+        ? null
+        : generatedImageAssistantMessage ||
         [...chatMessages].reverse().find((message) => (
           message.role === "assistant" && typeof message.imageStoragePath === "string"
         ));
-      const documentImageStoragePath = documentImageMessage?.imageStoragePath;
+      const documentImageStoragePath = requestFileIsImage
+        ? requestFile.storagePath?.startsWith("postgres:")
+          ? requestFile.storagePath
+          : undefined
+        : documentImageMessage?.imageStoragePath;
       const requestBody = JSON.stringify({
         agent: requestAgent,
         ...(requestAgent === "code"
@@ -2957,7 +3025,9 @@ export default function ChatWindow() {
             return {
               role: msg.role,
               content: `${msg.content || ""}\n[Attachment: ${msg.file.name} (${msg.file.type}; ${msg.file.size} bytes)]`,
-              ...(isCurrentImage ? { imageUrl: msg.file.dataUrl } : {}),
+              ...(isCurrentImage && !msg.file.storagePath?.startsWith("postgres:")
+                ? { imageUrl: msg.file.dataUrl }
+                : {}),
               ...(msg === userMessage && documentImageStoragePath
                 ? {
                     documentImageStoragePath,
@@ -2977,6 +3047,16 @@ export default function ChatWindow() {
               ...(msg === userMessage && /\.xlsx$/i.test(msg.file.name)
                 ? {
                     excelDocument: {
+                      fileName: msg.file.name,
+                      ...(msg.file.mediaId
+                        ? { mediaId: msg.file.mediaId }
+                        : { dataUrl: msg.file.dataUrl }),
+                    },
+                  }
+                : {}),
+              ...(msg === userMessage && /\.pptx$/i.test(msg.file.name)
+                ? {
+                    powerpointDocument: {
                       fileName: msg.file.name,
                       ...(msg.file.mediaId
                         ? { mediaId: msg.file.mediaId }
@@ -3055,6 +3135,12 @@ export default function ChatWindow() {
         previousGeneratedImage && isImageVariationPrompt(userMessage.content),
       );
       const explicitImageIntent = isExplicitImageGenerationRequest(userMessage.content);
+      const documentIntent = inferDocumentIntent(userMessage.content);
+      const shouldClassifyImageIntent = !documentIntent ||
+        explicitImageIntent ||
+        shouldEditGeneratedImage ||
+        shouldCreateImageVariation ||
+        requestPromptAction === "image";
       let classifiedImageIntent = false;
       let classifiedOtherIntent = false;
       let imageIntentClassificationFailed = false;
@@ -3066,6 +3152,7 @@ export default function ChatWindow() {
       if (requestAgent === "teller" &&
         isAuthenticated &&
         userMessage.content.length <= 4000 &&
+        shouldClassifyImageIntent &&
         (!requestFile || hasImageUpload)) {
         const token = await getAccessTokenSilently();
         let classificationResponse: Response | null = null;
@@ -3126,12 +3213,16 @@ export default function ChatWindow() {
         shouldCreateImageVariation ||
         (previousVisualDirection && isImageGenerationPrompt(userMessage.content)),
       );
+      const allowImageGeneration = !documentIntent ||
+        explicitImageIntent ||
+        localImageIntent ||
+        requestPromptAction === "image";
       const shouldGenerateImage = hasSession && (requestPromptAction === "image" ||
-        (hasImageUpload
+        (allowImageGeneration && hasImageUpload
         ? explicitImageIntent ||
           isImageModificationPrompt(userMessage.content) ||
           (!imageIntentClassificationFailed && classifiedImageIntent)
-        : !requestFile && (
+        : allowImageGeneration && !requestFile && (
             explicitImageIntent ||
             localImageIntent ||
             (!imageIntentClassificationFailed && classifiedImageIntent) ||
@@ -3211,7 +3302,12 @@ export default function ChatWindow() {
             isImageGenerationPrompt(userMessage.content)
           ),
       );
-      if (data.errorIntent === "GENERATE_IMAGE" && isAuthenticated && !generatedImageAssistantMessage) {
+      if (
+        data.errorIntent === "GENERATE_IMAGE" &&
+        isAuthenticated &&
+        allowImageGeneration &&
+        !generatedImageAssistantMessage
+      ) {
         const reference = hasImageUpload
           ? { referenceImage: requestFile?.dataUrl }
           : previousGeneratedImage?.imageReferenceDataUrl
@@ -3413,14 +3509,16 @@ export default function ChatWindow() {
         action.type === "office_word.create_document" ||
         action.type === "office_word.edit_document" ||
         action.type === "excel.create_workbook" ||
-        action.type === "excel.edit_workbook"
+        action.type === "excel.edit_workbook" ||
+        action.type === "powerpoint.create_presentation" ||
+        action.type === "powerpoint.edit_presentation"
       ) {
         if (!Array.isArray(data.files) || data.files.length === 0) {
-          throw new Error("The Word document response was incomplete.");
+          throw new Error("The generated document response was incomplete.");
         }
         documentFiles = data.files.map((value: unknown) => {
           if (!value || typeof value !== "object" || Array.isArray(value)) {
-            throw new Error("The Word document response was invalid.");
+            throw new Error("The generated document response was invalid.");
           }
           const file = value as Record<string, unknown>;
           if (
@@ -3429,26 +3527,26 @@ export default function ChatWindow() {
             (file.id === undefined && typeof file.base64 !== "string") ||
             (file.id !== undefined && typeof file.id !== "string")
           ) {
-            throw new Error("The Word document response was invalid.");
+            throw new Error("The generated document response was invalid.");
           }
           const allowedContentType = file.contentType === "application/pdf" ||
             file.contentType === "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
-          file.contentType === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" ||
-          file.contentType === "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+            file.contentType === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" ||
+            file.contentType === "application/vnd.openxmlformats-officedocument.presentationml.presentation";
           if (
-          !allowedContentType ||
-          (typeof file.base64 === "string" && !/^[A-Za-z0-9+/]+={0,2}$/.test(file.base64))
+            !allowedContentType ||
+            (typeof file.base64 === "string" && !/^[A-Za-z0-9+/]+={0,2}$/.test(file.base64))
           ) {
-            throw new Error("The Word document response was invalid.");
+            throw new Error("The generated document response was invalid.");
           }
           const dataUrl = typeof file.base64 === "string"
-          ? `data:${file.contentType};base64,${file.base64}`
-          : undefined;
+            ? `data:${file.contentType};base64,${file.base64}`
+            : undefined;
           return {
             ...(typeof file.id === "string" ? { id: file.id } : {}),
             fileName: file.filename,
             contentType: file.contentType,
-          ...(!file.id && dataUrl ? { dataUrl } : {}),
+            ...(!file.id && dataUrl ? { dataUrl } : {}),
           };
         });
       }
@@ -3459,7 +3557,9 @@ export default function ChatWindow() {
         : action.type === "office_word.create_document" ||
             action.type === "office_word.edit_document" ||
             action.type === "excel.create_workbook" ||
-            action.type === "excel.edit_workbook"
+            action.type === "excel.edit_workbook" ||
+            action.type === "powerpoint.create_presentation" ||
+            action.type === "powerpoint.edit_presentation"
           ? `${data.message || "The files were created."} ${documentFiles.map((file) => file.fileName).join(", ")}`
         : `${data.message || "Connected-app actions executed."}${typeof data.result === "string" ? `\n\n\`\`\`json\n${data.result}\n\`\`\`` : ""}`;
       const resultAssistantMessage: Message = {
@@ -3819,8 +3919,9 @@ export default function ChatWindow() {
     }
     const isWordDocument = /\.docx$/i.test(file.name);
     const isExcelWorkbook = /\.xlsx$/i.test(file.name);
-    if ((isWordDocument || isExcelWorkbook) && file.size > 4 * 1024 * 1024) {
-      setSpeechError("Keep Word and Excel documents under 4 MB.");
+    const isPowerPointPresentation = /\.pptx$/i.test(file.name);
+    if ((isWordDocument || isExcelWorkbook || isPowerPointPresentation) && file.size > 4 * 1024 * 1024) {
+      setSpeechError("Keep Word, Excel, and PowerPoint documents under 4 MB.");
       event.currentTarget.value = "";
       return;
     }
@@ -3836,8 +3937,10 @@ export default function ChatWindow() {
         ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         : isExcelWorkbook
           ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-          : file.type;
-      const normalizedDataUrl = isWordDocument || isExcelWorkbook
+          : isPowerPointPresentation
+            ? "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+            : file.type;
+      const normalizedDataUrl = isWordDocument || isExcelWorkbook || isPowerPointPresentation
         ? `data:${type};base64,${dataUrl.split(",")[1] || ""}`
         : dataUrl;
       setPendingFile({ name: file.name, type, size: file.size, dataUrl: normalizedDataUrl });
@@ -5004,15 +5107,42 @@ export default function ChatWindow() {
                           className="max-h-[min(70vh,640px)] max-w-full rounded-md object-contain"
                         />
                         {message.role === "assistant" && (
-                          <div className="mt-3 flex items-center gap-2">
+                          <div className="mt-3 flex flex-wrap items-center gap-2">
                             <a
                               href={message.imageUrl}
                               download={getImageDownloadFilename(message.imageUrl, index)}
-                              className="inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-neutral-300 transition hover:bg-white/10 hover:text-white"
+                              title={`Download ${getImageDownloadFilename(message.imageUrl, index)}`}
+                              className="inline-flex w-fit max-w-full items-center gap-2 rounded-xl border border-neutral-700 bg-neutral-900/80 px-3 py-2 text-xs text-neutral-200 transition hover:border-neutral-500 hover:bg-neutral-800"
                             >
-                              <Download size={17} aria-hidden="true" />
-                              Download
+                              <Download size={14} aria-hidden="true" />
+                              <span className="max-w-[min(28rem,calc(100vw-7rem))] truncate">
+                                {getImageDownloadFilename(message.imageUrl, index)}
+                              </span>
                             </a>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const imageUrl = message.imageUrl;
+                                if (!imageUrl) return;
+                                const storagePath = message.imageStoragePath?.startsWith("postgres:")
+                                  ? message.imageStoragePath
+                                  : undefined;
+                                setPendingFile({
+                                  name: getImageDownloadFilename(imageUrl, index),
+                                  type: getImageContentType(imageUrl),
+                                  size: getImageDataSize(imageUrl),
+                                  dataUrl: imageUrl,
+                                  ...(storagePath ? { storagePath } : {}),
+                                });
+                                setSpeechError("");
+                              }}
+                              className="inline-flex w-fit max-w-full items-center gap-2 rounded-xl border border-neutral-700 bg-neutral-900/80 px-3 py-2 text-xs text-neutral-200 transition hover:border-neutral-500 hover:bg-neutral-800"
+                              aria-label="Attach generated image to next message"
+                              title="Attach generated image to next message"
+                            >
+                              <Paperclip size={14} aria-hidden="true" />
+                              Attach image
+                            </button>
                             {message.imageStoragePath?.startsWith("postgres:") && (
                               <button
                                 type="button"
@@ -5044,25 +5174,70 @@ export default function ChatWindow() {
                         </h3>
                         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                           {message.imageSearchResults.map((image) => (
-                            <a
+                            <div
                               key={image.imageUrl}
-                              href={image.sourcePageUrl}
-                              target="_blank"
-                              rel="noreferrer"
                               className="group min-w-0 overflow-hidden rounded-xl bg-neutral-900/70 transition hover:bg-neutral-800"
-                              title={`View source: ${image.title}`}
                             >
-                              <img
-                                src={image.imageUrl}
-                                alt={image.title}
-                                loading="lazy"
-                                referrerPolicy="no-referrer"
-                                className="aspect-[4/3] w-full object-cover transition group-hover:scale-[1.02]"
-                              />
-                              <span className="block truncate px-2.5 py-2 text-xs text-neutral-300">
-                                {image.title}
-                              </span>
-                            </a>
+                              <a
+                                href={image.sourcePageUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="block min-w-0"
+                                title={`View source: ${image.title}`}
+                              >
+                                <img
+                                  src={image.imageUrl}
+                                  alt={image.title}
+                                  loading="lazy"
+                                  referrerPolicy="no-referrer"
+                                  className="aspect-[4/3] w-full object-cover transition group-hover:scale-[1.02]"
+                                />
+                                <span className="block truncate px-2.5 py-2 text-xs text-neutral-300">
+                                  {image.title}
+                                </span>
+                              </a>
+                              {image.mediaId && (
+                                <div className="flex flex-wrap items-center gap-1.5 border-t border-neutral-800 px-2 py-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const mediaId = image.mediaId;
+                                      if (!mediaId) return;
+                                      const fileName = getSearchedImageFilename(image);
+                                      void downloadAccountFile(mediaId, fileName)
+                                        .catch((error: unknown) => setSpeechError(getErrorMessage(error)));
+                                    }}
+                                    title={`Download ${getSearchedImageFilename(image)}`}
+                                    className="inline-flex w-fit max-w-full min-w-0 items-center gap-1.5 rounded-lg border border-neutral-700 bg-neutral-900 px-2 py-1.5 text-[11px] text-neutral-200 transition hover:border-neutral-500 hover:bg-neutral-800"
+                                  >
+                                    <Download size={12} aria-hidden="true" />
+                                    <span className="max-w-[min(12rem,calc(100vw-7rem))] truncate">
+                                      {getSearchedImageFilename(image)}
+                                    </span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (!image.mediaId) return;
+                                      setPendingFile({
+                                        name: getSearchedImageFilename(image),
+                                        type: image.contentType || "image/jpeg",
+                                        size: image.fileSize || 0,
+                                        dataUrl: image.imageUrl,
+                                        storagePath: `postgres:${image.mediaId}`,
+                                      });
+                                      setSpeechError("");
+                                    }}
+                                    className="inline-flex w-fit shrink-0 items-center gap-1 rounded-lg border border-neutral-700 bg-neutral-900 px-2 py-1.5 text-[11px] text-neutral-200 transition hover:border-neutral-500 hover:bg-neutral-800"
+                                    aria-label={`Attach ${getSearchedImageFilename(image)} to next message`}
+                                    title="Attach image to next message"
+                                  >
+                                    <Paperclip size={12} aria-hidden="true" />
+                                    Attach
+                                  </button>
+                                </div>
+                              )}
+                            </div>
                           ))}
                         </div>
                       </section>
@@ -5166,7 +5341,9 @@ export default function ChatWindow() {
                         message.pendingAction.type === "office_word.create_document" ||
                         message.pendingAction.type === "office_word.edit_document" ||
                         message.pendingAction.type === "excel.create_workbook" ||
-                        message.pendingAction.type === "excel.edit_workbook"
+                        message.pendingAction.type === "excel.edit_workbook" ||
+                        message.pendingAction.type === "powerpoint.create_presentation" ||
+                        message.pendingAction.type === "powerpoint.edit_presentation"
                           ? "Generate this document?"
                           : "Run these connected-app actions?"}
                       </p>
@@ -5193,7 +5370,9 @@ export default function ChatWindow() {
                               message.pendingAction.type === "office_word.create_document" ||
                             message.pendingAction.type === "office_word.edit_document" ||
                             message.pendingAction.type === "excel.create_workbook" ||
-                            message.pendingAction.type === "excel.edit_workbook"
+                            message.pendingAction.type === "excel.edit_workbook" ||
+                            message.pendingAction.type === "powerpoint.create_presentation" ||
+                            message.pendingAction.type === "powerpoint.edit_presentation"
                             ? "Create file"
                               : "Confirm and run"}
                         </button>
@@ -5493,7 +5672,7 @@ export default function ChatWindow() {
                   <input
                     ref={fileInputRef}
                     type="file"
-                    accept="image/jpeg,image/png,image/webp,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                    accept="image/jpeg,image/png,image/webp,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,.pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation"
                     className="hidden"
                     disabled={!hasSession || loading}
                     onChange={handleFileSelection}

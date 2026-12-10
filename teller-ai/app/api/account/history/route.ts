@@ -88,6 +88,7 @@ function sanitizeHistory(value: unknown[]) {
             .map((message) => {
               const file = message.file;
               const documentFiles = sanitizeDocumentFiles(message.documentFiles);
+              const imageSearchResults = sanitizeSearchedImages(message.imageSearchResults);
               const sanitizedFile =
                 file && typeof file === "object"
                   ? (() => {
@@ -127,6 +128,7 @@ function sanitizeHistory(value: unknown[]) {
                   ? { codeAgentAnomalyId: message.codeAgentAnomalyId }
                   : {}),
                 ...(documentFiles ? { documentFiles } : {}),
+                ...(imageSearchResults ? { imageSearchResults } : {}),
                 ...(sanitizedFile ? { file: sanitizedFile } : {}),
                 ...(typeof message.imageStoragePath === "string" && message.imageStoragePath.startsWith("postgres:")
                   ? { imageStoragePath: message.imageStoragePath.slice(0, 100) }
@@ -143,6 +145,50 @@ function parseDataUrl(dataUrl: string) {
   const match = dataUrl.match(/^data:([^;,]+)?;base64,([\s\S]+)$/);
   if (!match) return null;
   return { contentType: match[1] || "application/octet-stream", buffer: Buffer.from(match[2], "base64") };
+}
+
+function sanitizeSearchedImages(value: unknown) {
+  if (!Array.isArray(value)) return undefined;
+  const images = value.flatMap((image) => {
+    if (!image || typeof image !== "object" || Array.isArray(image)) return [];
+    const record = image as Record<string, unknown>;
+    if (
+      typeof record.title !== "string" ||
+      typeof record.imageUrl !== "string" ||
+      typeof record.sourcePageUrl !== "string" ||
+      typeof record.mediaId !== "string" ||
+      !/^[0-9a-f-]{36}$/i.test(record.mediaId) ||
+      typeof record.fileName !== "string" ||
+      !record.fileName.startsWith("parallel-image:") ||
+      typeof record.fileSize !== "number" ||
+      !Number.isInteger(record.fileSize) ||
+      record.fileSize < 1 ||
+      record.fileSize > 512 * 1024 ||
+      record.contentType !== "image/jpeg"
+    ) return [];
+    const isHttpUrl = (candidate: string) => {
+      try {
+        const url = new URL(candidate);
+        return (url.protocol === "https:" || url.protocol === "http:") &&
+          Boolean(url.hostname) &&
+          !url.username &&
+          !url.password;
+      } catch {
+        return false;
+      }
+    };
+    if (!isHttpUrl(record.imageUrl) || !isHttpUrl(record.sourcePageUrl)) return [];
+    return [{
+      title: record.title.slice(0, 300),
+      imageUrl: record.imageUrl.slice(0, 2048),
+      sourcePageUrl: record.sourcePageUrl.slice(0, 2048),
+      mediaId: record.mediaId,
+      fileName: record.fileName.slice(0, 200),
+      fileSize: record.fileSize,
+      contentType: record.contentType,
+    }];
+  });
+  return images.length ? images.slice(0, 12) : undefined;
 }
 
 async function storeMedia(history: ReturnType<typeof sanitizeHistory>, userId: string) {
@@ -269,7 +315,11 @@ export async function PUT(request: Request) {
     }
 
     const history = await storeMedia(sanitizeHistory(body.history), userId);
-    await saveUserChatHistory(userId, history);
+    await saveUserChatHistory(
+      userId,
+      history,
+      history.map((item) => item.id),
+    );
     return NextResponse.json({ ok: true });
   } catch (error) {
     console.error("Account history API error:", error);
