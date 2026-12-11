@@ -502,19 +502,21 @@ function DocumentFileBadge({
 function ChatDocumentCard({
   file,
   onDownload,
+  compact,
 }: {
   file: ChatDocumentFile;
   onDownload: () => void;
+  compact: boolean;
 }) {
   const [isDownloadMenuOpen, setIsDownloadMenuOpen] = useState(false);
   const brand = getOfficeDocumentBrand(file);
 
   return (
-    <article className="mb-3 inline-flex w-fit max-w-full items-center gap-3 rounded-xl border border-neutral-700/80 bg-neutral-900/80 p-3 text-neutral-200 shadow-sm">
+    <article className={`mb-3 ${compact ? "inline-flex w-fit" : "flex w-full"} max-w-full items-center gap-3 rounded-xl border border-neutral-700/80 bg-neutral-900/80 p-3 text-neutral-200 shadow-sm`}>
       <DocumentFileBadge file={file} />
       <div className="min-w-0 flex-1">
         <p
-          className="max-w-[min(30rem,calc(100vw-14rem))] truncate text-sm font-medium text-neutral-100"
+          className={`${compact ? "max-w-[min(30rem,calc(100vw-14rem))]" : "max-w-full"} truncate text-sm font-medium text-neutral-100`}
           title={file.fileName}
         >
           {file.fileName}
@@ -1508,6 +1510,7 @@ export default function ChatWindow() {
   const [isMounted, setIsMounted] = useState(false);
   const authReady = isMounted && !isAuthLoading;
   const hasSession = authReady && isAuthenticated;
+  const isPrimaryAgentSession = hasSession && activeAgent === "teller";
   const [monthlyChatCount, setMonthlyChatCount] = useState(0);
   const [profilePicture, setProfilePicture] = useState("");
   const [planName, setPlanName] = useState("Free");
@@ -5092,6 +5095,7 @@ export default function ChatWindow() {
                   <ChatDocumentCard
                     key={`${file.id || file.fileName}-${index}`}
                     file={file}
+                    compact={isPrimaryAgentSession}
                     onDownload={() => {
                       void downloadChatDocument(file).catch((error: unknown) => setSpeechError(getErrorMessage(error)));
                     }}
@@ -5108,41 +5112,45 @@ export default function ChatWindow() {
                         />
                         {message.role === "assistant" && (
                           <div className="mt-3 flex flex-wrap items-center gap-2">
-                            <a
-                              href={message.imageUrl}
-                              download={getImageDownloadFilename(message.imageUrl, index)}
-                              title={`Download ${getImageDownloadFilename(message.imageUrl, index)}`}
-                              className="inline-flex w-fit max-w-full items-center gap-2 rounded-xl border border-neutral-700 bg-neutral-900/80 px-3 py-2 text-xs text-neutral-200 transition hover:border-neutral-500 hover:bg-neutral-800"
-                            >
-                              <Download size={14} aria-hidden="true" />
-                              <span className="max-w-[min(28rem,calc(100vw-7rem))] truncate">
-                                {getImageDownloadFilename(message.imageUrl, index)}
-                              </span>
-                            </a>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const imageUrl = message.imageUrl;
-                                if (!imageUrl) return;
-                                const storagePath = message.imageStoragePath?.startsWith("postgres:")
-                                  ? message.imageStoragePath
-                                  : undefined;
-                                setPendingFile({
-                                  name: getImageDownloadFilename(imageUrl, index),
-                                  type: getImageContentType(imageUrl),
-                                  size: getImageDataSize(imageUrl),
-                                  dataUrl: imageUrl,
-                                  ...(storagePath ? { storagePath } : {}),
-                                });
-                                setSpeechError("");
-                              }}
-                              className="inline-flex w-fit max-w-full items-center gap-2 rounded-xl border border-neutral-700 bg-neutral-900/80 px-3 py-2 text-xs text-neutral-200 transition hover:border-neutral-500 hover:bg-neutral-800"
-                              aria-label="Attach generated image to next message"
-                              title="Attach generated image to next message"
-                            >
-                              <Paperclip size={14} aria-hidden="true" />
-                              Attach image
-                            </button>
+                            {isPrimaryAgentSession && (
+                              <>
+                                <a
+                                  href={message.imageUrl}
+                                  download={getImageDownloadFilename(message.imageUrl, index)}
+                                  title={`Download ${getImageDownloadFilename(message.imageUrl, index)}`}
+                                  className="inline-flex w-fit max-w-full items-center gap-2 rounded-xl border border-neutral-700 bg-neutral-900/80 px-3 py-2 text-xs text-neutral-200 transition hover:border-neutral-500 hover:bg-neutral-800"
+                                >
+                                  <Download size={14} aria-hidden="true" />
+                                  <span className="max-w-[min(28rem,calc(100vw-7rem))] truncate">
+                                    {getImageDownloadFilename(message.imageUrl, index)}
+                                  </span>
+                                </a>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const imageUrl = message.imageUrl;
+                                    if (!imageUrl) return;
+                                    const storagePath = message.imageStoragePath?.startsWith("postgres:")
+                                      ? message.imageStoragePath
+                                      : undefined;
+                                    setPendingFile({
+                                      name: getImageDownloadFilename(imageUrl, index),
+                                      type: getImageContentType(imageUrl),
+                                      size: getImageDataSize(imageUrl),
+                                      dataUrl: imageUrl,
+                                      ...(storagePath ? { storagePath } : {}),
+                                    });
+                                    setSpeechError("");
+                                  }}
+                                  className="inline-flex w-fit max-w-full items-center gap-2 rounded-xl border border-neutral-700 bg-neutral-900/80 px-3 py-2 text-xs text-neutral-200 transition hover:border-neutral-500 hover:bg-neutral-800"
+                                  aria-label="Attach generated image to next message"
+                                  title="Attach generated image to next message"
+                                >
+                                  <Paperclip size={14} aria-hidden="true" />
+                                  Attach image
+                                </button>
+                              </>
+                            )}
                             {message.imageStoragePath?.startsWith("postgres:") && (
                               <button
                                 type="button"
@@ -5196,7 +5204,7 @@ export default function ChatWindow() {
                                   {image.title}
                                 </span>
                               </a>
-                              {image.mediaId && (
+                              {image.mediaId && isPrimaryAgentSession && (
                                 <div className="flex flex-wrap items-center gap-1.5 border-t border-neutral-800 px-2 py-2">
                                   <button
                                     type="button"
@@ -5467,7 +5475,13 @@ export default function ChatWindow() {
         </div>
 
         <div className={`${isMainAgentWelcome ? "shrink-0" : "sticky bottom-0 z-20"} px-2 py-1.5 sm:bottom-3 sm:px-6 sm:py-3`}>
-          <div className="mx-auto w-full min-w-0 max-w-3xl">
+          <div className="relative mx-auto w-full min-w-0 max-w-3xl">
+            <p className="pointer-events-none absolute bottom-full left-0 right-0 mb-1 px-3 text-center text-xs text-neutral-500">
+              Grope can make mistakes. Check important information.{" "}
+              {hasSession
+                ? "To save a memory, start a message with “Remember that…”"
+                : "Sign in to save personal memories."}
+            </p>
             <div className="rounded-2xl bg-neutral-900/95 p-1.5 shadow-[0_16px_48px_rgba(0,0,0,0.45)] backdrop-blur-2xl sm:rounded-[2rem] sm:p-2">
                 {showImageLoginPrompt && authReady && !hasSession && (
                   <div className="mb-1 flex items-center gap-3 rounded-xl border border-fuchsia-500/30 bg-fuchsia-950/30 px-3 py-2.5" role="alert">
@@ -5958,12 +5972,6 @@ export default function ChatWindow() {
                 )}
                 {speechError && <p className="px-3 pt-2 text-xs text-rose-300" role="alert">{speechError}</p>}
             </div>
-            <p className="px-3 pt-2 text-center text-xs text-neutral-500">
-              Grope can make mistakes. Check important information.{" "}
-              {hasSession
-                ? "To save a memory, start a message with “Remember that…”"
-                : "Sign in to save personal memories."}
-            </p>
           </div>
         </div>
         </div>

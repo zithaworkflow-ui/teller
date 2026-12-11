@@ -72,10 +72,10 @@ Set the server-only `EXCEL_MCP_COMMAND` to the installed `excel-mcp-server` exec
 For PowerPoint presentation creation and editing with [Office-PowerPoint-MCP-Server](https://github.com/GongRzhe/Office-PowerPoint-MCP-Server), install Python 3.11+ and the MCP server in the app runtime:
 
 ```bash
-python3 -m pip install office-powerpoint-mcp-server==2.0.7
+python3 -m pip install 'mcp[cli]==1.26.0' office-powerpoint-mcp-server==2.0.7
 ```
 
-Set the server-only `POWERPOINT_MCP_PYTHON_COMMAND` to the Python interpreter with the package installed (for example, `python3`). Teller creates PPTX files from generated slide titles and bullet points, and can create a revised copy from an uploaded or previously generated `.pptx` by reading its slide text. Revised decks are rebuilt from text and do not retain the source deck's theme or embedded images. Teller never overwrites the source presentation, and asks for confirmation before generating the new file. PPTX attachments and generated files are limited to 4 MB; presentations are limited to 30 slides. The app host must permit spawning the configured Python process and have the package available to it.
+Set the server-only `POWERPOINT_MCP_PYTHON_COMMAND` to the Python interpreter with these packages installed (for example, `python3`). Keep this MCP 1.x runtime separate from Excel's MCP 2.x runtime; the PowerPoint server uses the MCP 1.x `FastMCP` API. Teller creates PPTX files from generated slide titles and bullet points, and can create a revised copy from an uploaded or previously generated `.pptx` by reading its slide text. Revised decks are rebuilt from text and do not retain the source deck's theme or embedded images. Teller never overwrites the source presentation, and asks for confirmation before generating the new file. PPTX attachments and generated files are limited to 4 MB; presentations are limited to 30 slides. The app host must permit spawning the configured Python process and have the package available to it.
 
 ### Publish the Docker image to Docker Hub
 
@@ -93,7 +93,7 @@ Docker Hub stores container images; it does not run or host the app. The include
 
    Create `.env.production` on that host with the required production environment variables, including `NEXT_PUBLIC_AUTH0_DOMAIN` and `NEXT_PUBLIC_AUTH0_CLIENT_ID`. Auth0 client settings are read when the container starts, so they can be supplied here without rebuilding the image. `NEXT_PUBLIC_AUTH0_AUDIENCE` and `NEXT_PUBLIC_AUTH0_CALLBACK_URL` are optional. Do not put secrets in the image, the Docker Hub repository, or source control. Configure DNS, HTTPS, persistent database access, and any provider-specific networking on the machine or hosting service that runs the container.
 
-For Render, create a **Docker** web service and set its **Root Directory** to `teller-ai`. The included `Dockerfile` installs Python and the PowerPoint MCP package in the same container as Next.js and sets `POWERPOINT_MCP_PYTHON_COMMAND`; no `.env.local` setting is needed in Render. Add the rest of the app's required server environment variables in the Render dashboard.
+For Render, create a **Docker** web service and set its **Root Directory** to `teller-ai`. The included `Dockerfile` installs Python and the PowerPoint MCP package in its own MCP 1.x virtual environment in the same container as Next.js, and sets `POWERPOINT_MCP_PYTHON_COMMAND`; no `.env.local` setting is needed in Render. Add the rest of the app's required server environment variables in the Render dashboard.
 
 The main Grope chat is a productivity orchestrator: it can combine Parallel research with the signed-in user's discovered Composio connectors, use results to guide later steps, and report completed work separately from actions waiting for confirmation. Signed-out users can still use public Parallel research, but do not have personal app connectors or account-scoped document/file actions; Grope offers to draft document content in chat instead.
 

@@ -2125,6 +2125,7 @@ async function runParallelResearch(
           newImages.push(image);
         }
         const canCacheImages = Boolean(
+          agentMode === "teller" &&
           userId &&
           userId !== LOCAL_TEST_USER_ID &&
           historyId &&

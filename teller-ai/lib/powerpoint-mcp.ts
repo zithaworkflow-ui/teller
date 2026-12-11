@@ -112,14 +112,16 @@ async function callPowerPointTool(
     throw new PowerPointMcpError(message || `PowerPoint MCP could not ${operation}.`);
   }
   const record = result as Record<string, unknown>;
-  if (record.structuredContent && typeof record.structuredContent === "object") {
+  const structuredContent = getRecord(record.structuredContent);
+  if (structuredContent) {
+    const structuredResult = getRecord(structuredContent.result) || structuredContent;
     if (
-      "error" in record.structuredContent &&
-      typeof record.structuredContent.error === "string"
+      "error" in structuredResult &&
+      typeof structuredResult.error === "string"
     ) {
-      throw new PowerPointMcpError(record.structuredContent.error);
+      throw new PowerPointMcpError(structuredResult.error);
     }
-    return record.structuredContent;
+    return structuredResult;
   }
 
   const text = Array.isArray(result.content)
