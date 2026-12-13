@@ -13,6 +13,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Code2,
   Download,
   FileText,
   Images,
@@ -61,12 +62,13 @@ import {
 } from "@/lib/anomaly-intent";
 import { DEFAULT_ANOMALY_REVIEWER_EMAILS } from "@/lib/anomaly-reviewer-access";
 
-type PromptAction = "image" | "write" | "search";
+type PromptAction = "image" | "write" | "search" | "code";
 
 const PROMPT_SUGGESTIONS = [
   { action: "image", label: "Create or edit image", icon: ImagePlus },
   { action: "write", label: "Write or edit", icon: PenLine },
   { action: "search", label: "Search the web", icon: Search },
+  { action: "code", label: "Build a project", icon: Code2 },
 ] satisfies Array<{ action: PromptAction; label: string; icon: typeof ImagePlus }>;
 
 const IMAGE_PROMPT_TEMPLATES = [
@@ -127,6 +129,7 @@ const PROMPT_ACTION_ICON_COLORS: Record<PromptAction, string> = {
   image: "text-fuchsia-300",
   write: "text-amber-300",
   search: "text-emerald-300",
+  code: "text-violet-300",
 };
 
 const PENDING_IMAGE_REQUEST_KEY = "teller-pending-image-request";
@@ -1351,6 +1354,9 @@ export default function ChatWindow() {
   const [input, setInput] = useState("");
   const [codeAgentAnomalyId, setCodeAgentAnomalyId] = useState<string | null>(null);
   const [selectedPromptAction, setSelectedPromptAction] = useState<PromptAction | null>(null);
+  const [projectDownloads, setProjectDownloads] = useState<
+    Record<string, { fileId: string; fileName: string }>
+  >({});
   const [selectedImageTemplatePrompt, setSelectedImageTemplatePrompt] = useState<string | null>(null);
   const [selectedWriteTemplatePrompt, setSelectedWriteTemplatePrompt] = useState<string | null>(null);
   const [showImageLoginPrompt, setShowImageLoginPrompt] = useState(false);
@@ -1463,7 +1469,10 @@ export default function ChatWindow() {
     historyFilePreviewState?.key === selectedHistoryPreview.key
     ? historyFilePreviewState
     : null;
+  const historyPreviewUnavailable = selectedHistoryPreview?.kind === "file" &&
+    /\.zip$/i.test(selectedHistoryPreview.file.fileName);
   const historyPreviewLoading = selectedHistoryPreview?.kind === "file" &&
+    !historyPreviewUnavailable &&
     (!selectedFilePreviewState || selectedFilePreviewState.status === "loading");
   const historyPreviewError = selectedFilePreviewState?.status === "error"
     ? selectedFilePreviewState.message
@@ -2338,6 +2347,7 @@ export default function ChatWindow() {
 
   useEffect(() => {
     if (selectedHistoryPreview?.kind !== "file") return;
+    if (/\.zip$/i.test(selectedHistoryPreview.file.fileName)) return;
 
     const controller = new AbortController();
     let previewObjectUrl: string | null = null;
@@ -3115,6 +3125,74 @@ export default function ChatWindow() {
       return data;
     };
     try {
+      if (requestPromptAction === "code") {
+        if (requestAgent !== "teller") {
+          throw new Error("Build a project is available only in the primary agent.");
+        }
+        if (requestFile) {
+          throw new Error("Project generation currently accepts text-only requests. Remove the attachment and try again.");
+        }
+        if (!isAuthenticated) {
+          throw new Error("Sign in before generating a downloadable project.");
+        }
+        if (isIncognito) {
+          throw new Error("Project ZIPs are saved to File history, so generation is unavailable in Incognito chats.");
+        }
+        let token = await getAccessTokenSilently();
+        const sendCodeRequest = (accessToken: string) => fetch("/api/code-generator", {
+          method: "POST",
+          signal: requestController.signal,
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            prompt: submittedMessage,
+            agent: requestAgent,
+            historyId: requestHistoryId,
+          }),
+        });
+        let response = await sendCodeRequest(token);
+        if (response.status === 401) {
+          token = await getAccessTokenSilently({ cacheMode: "off" });
+          response = await sendCodeRequest(token);
+        }
+        if (!response.ok) {
+          const result: unknown = await response.json();
+          const errorMessage =
+            typeof result === "object" &&
+            result !== null &&
+            !Array.isArray(result) &&
+            "error" in result &&
+            typeof result.error === "string"
+            ? result.error
+            : "Could not generate the project.";
+          throw new Error(errorMessage);
+        }
+        const archive = await response.blob();
+        if (!archive.size) throw new Error("The generated ZIP archive was empty.");
+        const fileName =
+          response.headers.get("Content-Disposition")?.match(/filename="([^"]+)"/i)?.[1] ||
+          "generated-project.zip";
+        const fileId = response.headers.get("X-Project-File-Id");
+        if (!fileId) throw new Error("The generated ZIP was not saved to File history.");
+        const download = { fileId, fileName };
+        const assistantMessage: Message = {
+          role: "assistant",
+          content: decodeURIComponent(response.headers.get("X-Project-Message") || "") ||
+            "Your project is ready to download.",
+          createdAt: Date.now(),
+          file: null,
+        };
+        const downloadKey = `${requestHistoryId}:${assistantMessage.createdAt}`;
+        setProjectDownloads((previous) => ({ ...previous, [downloadKey]: download }));
+        const nextMessages = [...updatedMessages, assistantMessage];
+        if (activeHistoryIdRef.current === requestHistoryId) setMessages(nextMessages);
+        updateHistoryMessages(requestHistoryId, nextMessages, { agent: "teller" });
+        markUnreadIfInactive();
+        return;
+      }
+
       const hasImageUpload = Boolean(requestFile?.type.startsWith("image/"));
       const currentVisualDirection = extractVisualDetails(userMessage.content);
       const previousAssistantVisualDirection = updatedMessages
@@ -4791,7 +4869,7 @@ export default function ChatWindow() {
               <div className="mb-4 flex shrink-0 flex-wrap items-center justify-between gap-3">
                 <div>
                   <h1 id="generated-image-history-heading" className="text-2xl font-semibold text-white">File history</h1>
-                  <p className="mt-1 text-sm text-neutral-400">Your generated images and documents, together in one place.</p>
+                  <p className="mt-1 text-sm text-neutral-400">Your generated images, projects, and documents, together in one place.</p>
                 </div>
                 <button
                   type="button"
@@ -4949,6 +5027,10 @@ export default function ChatWindow() {
                         alt="Selected generated image preview"
                         className="h-full w-full object-contain"
                       />
+                    ) : historyPreviewUnavailable ? (
+                      <p className="max-w-sm px-6 text-center text-sm text-neutral-400">
+                        ZIP archives are saved in File history but cannot be previewed here. Download the file to inspect it.
+                      </p>
                     ) : historyPreviewLoading ? (
                       <div className="flex items-center gap-2 text-sm text-neutral-400" role="status">
                         <LoaderCircle size={18} className="animate-spin" aria-hidden="true" />
@@ -5265,6 +5347,8 @@ export default function ChatWindow() {
                         <ImagePlus size={16} />
                       ) : message.promptAction === "write" ? (
                         <PenLine size={16} />
+                      ) : message.promptAction === "code" ? (
+                        <Code2 size={16} />
                       ) : (
                         <Search size={16} />
                       )}
@@ -5285,6 +5369,21 @@ export default function ChatWindow() {
                     />
                   )}
                   </span>
+                  {message.role === "assistant" && message.createdAt && projectDownloads[
+                    `${activeHistoryId}:${message.createdAt}`
+                  ] && (
+                    <button
+                      type="button"
+                      onClick={() => void downloadAccountFile(
+                        projectDownloads[`${activeHistoryId}:${message.createdAt}`].fileId,
+                        projectDownloads[`${activeHistoryId}:${message.createdAt}`].fileName,
+                      ).catch((error: unknown) => setSpeechError(getErrorMessage(error)))}
+                      className="mt-4 inline-flex items-center gap-2 rounded-lg border border-violet-400/40 bg-violet-500/10 px-4 py-2.5 text-sm font-medium text-violet-100 transition hover:bg-violet-500/20"
+                    >
+                      <Download size={16} aria-hidden="true" />
+                      Download {projectDownloads[`${activeHistoryId}:${message.createdAt}`].fileName}
+                    </button>
+                  )}
                 </div>
                 {message.role === "assistant" &&
                   activeAgent === "teller" &&
@@ -5750,7 +5849,13 @@ export default function ChatWindow() {
                     ref={promptInputRef}
                     rows={1}
                     className="order-3 max-h-[45dvh] min-h-10 min-w-0 flex-1 resize-none select-text overflow-y-auto bg-transparent px-1 py-2 text-sm leading-5 text-white outline-none placeholder:text-neutral-500 sm:max-h-[45vh] sm:min-h-11 sm:px-2 sm:py-3"
-                    placeholder={selectedPromptAction ? "Complete your prompt..." : "Ask Grope anything..."}
+                    placeholder={
+                      selectedPromptAction === "code"
+                        ? "Describe the project you want to build..."
+                        : selectedPromptAction
+                          ? "Complete your prompt..."
+                          : "Ask Grope anything..."
+                    }
                     value={input}
                     disabled={loading}
                     onChange={(event) => {

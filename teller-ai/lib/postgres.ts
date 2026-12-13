@@ -1110,6 +1110,7 @@ export async function getUserChatFiles(userId: string, limit: number, offset: nu
           WHEN file_name LIKE 'documentero:%' THEN SUBSTRING(file_name FROM 13)
           WHEN file_name LIKE 'powerpoint-mcp:%' THEN SUBSTRING(file_name FROM 15)
           WHEN file_name LIKE 'powerpoint-upload:%' THEN SUBSTRING(file_name FROM 19)
+          WHEN file_name LIKE 'code-generator:%' THEN SUBSTRING(file_name FROM 16)
           ELSE file_name
         END AS file_name,
         content_type, file_size, created_at
@@ -1119,8 +1120,9 @@ export async function getUserChatFiles(userId: string, limit: number, offset: nu
           'application/pdf',
           'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
           'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-          'application/vnd.openxmlformats-officedocument.presentationml.presentation'
-        ) OR LOWER(file_name) LIKE '%.pdf' OR LOWER(file_name) LIKE '%.docx' OR LOWER(file_name) LIKE '%.xlsx' OR LOWER(file_name) LIKE '%.pptx'
+          'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+          'application/zip'
+        ) OR LOWER(file_name) LIKE '%.pdf' OR LOWER(file_name) LIKE '%.docx' OR LOWER(file_name) LIKE '%.xlsx' OR LOWER(file_name) LIKE '%.pptx' OR LOWER(file_name) LIKE '%.zip'
       )
       ORDER BY created_at DESC, id DESC
       LIMIT $2 OFFSET $3
@@ -1147,8 +1149,9 @@ export async function deleteUserChatFile(userId: string, mediaId: string) {
           'application/pdf',
           'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
           'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-          'application/vnd.openxmlformats-officedocument.presentationml.presentation'
-        ) OR LOWER(file_name) LIKE '%.pdf' OR LOWER(file_name) LIKE '%.docx' OR LOWER(file_name) LIKE '%.xlsx' OR LOWER(file_name) LIKE '%.pptx'
+          'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+          'application/zip'
+        ) OR LOWER(file_name) LIKE '%.pdf' OR LOWER(file_name) LIKE '%.docx' OR LOWER(file_name) LIKE '%.xlsx' OR LOWER(file_name) LIKE '%.pptx' OR LOWER(file_name) LIKE '%.zip'
       )
     `,
     [userId, mediaId],

@@ -29,19 +29,22 @@ export async function GET(
       file.contentType === "application/vnd.openxmlformats-officedocument.presentationml.presentation" ||
       file.fileName.toLowerCase().endsWith(".pptx");
     const isPdf = file.contentType === "application/pdf" || file.fileName.toLowerCase().endsWith(".pdf");
+    const isZip = file.contentType === "application/zip" || file.fileName.toLowerCase().endsWith(".zip");
     const isSearchedImage = file.fileName.startsWith("parallel-image:") &&
       file.contentType === "image/jpeg";
-    if (!isWordFile && !isExcelFile && !isPowerPointFile && !isPdf && !isSearchedImage) {
+    if (!isWordFile && !isExcelFile && !isPowerPointFile && !isPdf && !isZip && !isSearchedImage) {
       return NextResponse.json({ error: "File not found." }, { status: 404 });
     }
 
     const filename = file.fileName
-      .replace(/^(?:office-word|excel-mcp|excel-upload|documentero|powerpoint-mcp|powerpoint-upload|parallel-image):/, "")
+      .replace(/^(?:office-word|excel-mcp|excel-upload|documentero|powerpoint-mcp|powerpoint-upload|parallel-image|code-generator):/, "")
       .replace(/[\r\n"]/g, "_");
     return new Response(new Uint8Array(file.mediaData), {
       headers: {
         "Content-Type": isPdf
           ? "application/pdf"
+          : isZip
+            ? "application/zip"
           : isSearchedImage
             ? "image/jpeg"
             : isExcelFile
