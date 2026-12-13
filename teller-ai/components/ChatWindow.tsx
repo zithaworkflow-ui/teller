@@ -4076,7 +4076,13 @@ export default function ChatWindow() {
     promptSelectionRef.current = selection;
     const hasSelection = selection.start < selection.end;
     setHasPromptSelection(hasSelection);
-    if (hasSelection) setIsFormattingToolbarExpanded(true);
+    if (hasSelection) {
+      setIsFormattingToolbarExpanded(true);
+    } else {
+      setIsFormattingToolbarExpanded(false);
+      setIsPromptTextMenuOpen(false);
+      setIsPromptLinkEditorOpen(false);
+    }
   }
 
   function recordPromptUndo() {
@@ -5624,7 +5630,7 @@ export default function ChatWindow() {
                     </button>
                   </div>
                 )}
-                <div className="px-2 pt-1">
+                {hasPromptSelection && <div className="px-2 pt-1">
                   <button
                     type="button"
                     onMouseDown={(event) => event.preventDefault()}
@@ -5639,9 +5645,10 @@ export default function ChatWindow() {
                     aria-expanded={isFormattingToolbarExpanded}
                     aria-controls="prompt-formatting-toolbar"
                     className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-neutral-400 transition hover:bg-neutral-800 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400"
+                    aria-label="Text formatting"
+                    title="Text formatting"
                   >
                     <Type size={15} aria-hidden="true" />
-                    Formatting
                     <ChevronDown
                       size={13}
                       className={`transition-transform duration-200 ${isFormattingToolbarExpanded ? "rotate-180" : ""}`}
@@ -5779,7 +5786,7 @@ export default function ChatWindow() {
                       </div>
                     )}
                   </div>
-                </div>
+                </div>}
                 <div className="flex min-w-0 items-end gap-1 sm:gap-2">
                 <div className="relative order-1 shrink-0 self-center">
                   <input
@@ -5794,13 +5801,17 @@ export default function ChatWindow() {
                     type="button"
                     onClick={() => setIsAttachmentMenuOpen((open) => !open)}
                     disabled={!hasSession || loading}
-                    className="flex h-10 w-10 items-center justify-center rounded-full text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-white disabled:cursor-not-allowed disabled:bg-neutral-800 disabled:text-neutral-600 disabled:opacity-60 sm:h-11 sm:w-11"
+                    className={`flex h-10 w-10 items-center justify-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-60 sm:h-11 sm:w-11 ${
+                      isAttachmentMenuOpen
+                        ? "text-sky-400 hover:bg-sky-400/10"
+                        : "text-neutral-400 hover:bg-sky-400/10 hover:text-sky-400"
+                    }`}
                     aria-label="Open composer actions"
                     aria-haspopup="menu"
                     aria-expanded={isAttachmentMenuOpen}
                     title={hasSession ? "Composer actions" : "Log in to attach files"}
                   >
-                    <X size={20} aria-hidden="true" />
+                    <X size={20} className="rotate-45" aria-hidden="true" />
                   </button>
                   {isAttachmentMenuOpen && hasSession && (
                     <div className="absolute bottom-12 left-0 z-30 w-64 rounded-xl border border-neutral-700 bg-neutral-900 p-1 shadow-xl" role="menu" aria-label="Composer actions">
@@ -5909,6 +5920,9 @@ export default function ChatWindow() {
                         end: event.currentTarget.selectionEnd,
                       };
                       setHasPromptSelection(false);
+                      setIsFormattingToolbarExpanded(false);
+                      setIsPromptTextMenuOpen(false);
+                      setIsPromptLinkEditorOpen(false);
                     }}
                     onSelect={(event) => rememberPromptSelection(event.currentTarget)}
                     onMouseUp={(event) => rememberPromptSelection(event.currentTarget)}
