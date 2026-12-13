@@ -1381,6 +1381,7 @@ export default function ChatWindow() {
   }>>([]);
   const promptSelectionRef = useRef({ start: 0, end: 0 });
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
   const [isAttachmentMenuOpen, setIsAttachmentMenuOpen] = useState(false);
   const [speechError, setSpeechError] = useState("");
   const [isRecording, setIsRecording] = useState(false);
@@ -4207,18 +4208,6 @@ export default function ChatWindow() {
                 className="h-10 w-10 rounded-full object-cover drop-shadow-[0_0_16px_rgba(59,130,246,0.3)]"
               />
               <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  className="flex h-9 w-9 items-center justify-center rounded-md text-neutral-400 transition hover:bg-neutral-800 hover:text-white"
-                  onClick={() => {
-                    setIsHistorySearchOpen((open) => !open);
-                    setHistorySearchQuery("");
-                  }}
-                  aria-label={isHistorySearchOpen ? "Close chat history search" : "Search chat history"}
-                  title={isHistorySearchOpen ? "Close search" : "Search chats"}
-                >
-                  <Search size={15} aria-hidden="true" />
-                </button>
                 <button className="flex h-9 w-9 items-center justify-center rounded-md text-neutral-300 transition hover:bg-neutral-800 hover:text-white md:hidden" onClick={() => setIsSidebarOpen(false)} aria-label="Close sidebar" title="Close sidebar">
                   <PanelLeftClose size={18} aria-hidden="true" />
                 </button>
@@ -4245,6 +4234,22 @@ export default function ChatWindow() {
               >
                 <Orbit size={18} strokeWidth={1.8} aria-hidden="true" />
                 <span className="flex-1">Main agent</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsHistorySearchOpen((open) => !open);
+                  setHistorySearchQuery("");
+                }}
+                aria-label={isHistorySearchOpen ? "Close chat history search" : "Search chat history"}
+                aria-expanded={isHistorySearchOpen}
+                aria-controls="chat-history-search"
+                className={`chat-sidebar-page-button flex w-full items-center gap-2 rounded-lg px-4 py-2 text-left font-medium transition hover:bg-neutral-800 ${
+                  isHistorySearchOpen ? "bg-neutral-800 text-white" : "text-neutral-300"
+                }`}
+              >
+                <Search size={18} aria-hidden="true" />
+                Search chats
               </button>
               <button
                 type="button"
@@ -4399,7 +4404,7 @@ export default function ChatWindow() {
                     {visibleModeHistories.map((h) => (
                       <div
                         key={h.id}
-                        className={`group flex items-center gap-1 rounded-xl border p-1 transition-[color,background-color,border-color,opacity] duration-200 ${
+                        className={`group flex min-w-0 items-center gap-1 rounded-xl border px-1 py-0.5 transition-[color,background-color,border-color,opacity] duration-200 ${
                           h.id === activeHistoryId
                             ? "border-neutral-700 bg-neutral-800 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]"
                             : `border-white/[0.06] bg-white/[0.025] hover:border-white/10 hover:bg-white/[0.05] ${
@@ -4413,9 +4418,9 @@ export default function ChatWindow() {
                           type="button"
                           onClick={() => loadHistory(h.id)}
                           aria-current={h.id === activeHistoryId ? "page" : undefined}
-                          className="min-w-0 flex-1 rounded-lg px-3 py-1.5 text-left"
+                          className="min-w-0 flex-1 rounded-lg px-3 py-1 text-left"
                         >
-                          <span className={`flex min-w-0 items-start gap-1.5 text-xs ${h.id === activeHistoryId ? "font-medium text-neutral-100" : "text-neutral-200 group-hover:text-white"}`}>
+                          <span className={`flex min-w-0 items-center gap-1.5 text-xs ${h.id === activeHistoryId ? "font-medium text-neutral-100" : "text-neutral-200 group-hover:text-white"}`}>
                             {loadingHistoryIds.has(h.id) && (
                               <span
                                 role="status"
@@ -4425,11 +4430,11 @@ export default function ChatWindow() {
                                 <LoaderCircle size={13} className="animate-spin" aria-hidden="true" />
                               </span>
                             )}
-                            <span className="min-w-0 flex-1 whitespace-normal break-words leading-4">{h.title}</span>
+                            <span className="min-w-0 flex-1 truncate leading-4">{h.title}</span>
                             {isDeveloperAccount && historyAnomalies[h.id]?.length ? (
                               <span
                                 title={historyAnomalies[h.id]?.map((anomaly) => anomaly.detail).join(" ") || ""}
-                                className="mt-0.5 shrink-0 text-amber-300"
+                                className="shrink-0 text-amber-300"
                               >
                                 <AlertTriangle
                                   size={13}
@@ -4442,7 +4447,7 @@ export default function ChatWindow() {
                                 role="img"
                                 aria-label="Unread AI response"
                                 title="Unread AI response"
-                                className="mt-1 h-2 w-2 shrink-0 rounded-full bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.65)]"
+                                className="h-2 w-2 shrink-0 rounded-full bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.65)]"
                               />
                             )}
                           </span>
@@ -4452,7 +4457,7 @@ export default function ChatWindow() {
                           onClick={() => deleteHistory(h.id)}
                           aria-label={`Delete ${h.title}`}
                           title="Delete chat"
-                          className="mr-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-rose-400/10 hover:text-rose-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400"
+                          className="mr-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-rose-400/10 hover:text-rose-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400"
                         >
                           <X size={14} aria-hidden="true" />
                         </button>
@@ -5790,6 +5795,14 @@ export default function ChatWindow() {
                 <div className="flex min-w-0 items-end gap-1 sm:gap-2">
                 <div className="relative order-1 shrink-0 self-center">
                   <input
+                    ref={photoInputRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    className="hidden"
+                    disabled={!hasSession || loading}
+                    onChange={handleFileSelection}
+                  />
+                  <input
                     ref={fileInputRef}
                     type="file"
                     accept="image/jpeg,image/png,image/webp,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,.pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation"
@@ -5805,7 +5818,7 @@ export default function ChatWindow() {
                       isAttachmentMenuOpen
                         ? "text-sky-400 hover:bg-sky-400/10"
                         : "text-neutral-400 hover:bg-sky-400/10 hover:text-sky-400"
-                    }`}
+                    } border-0 focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-500`}
                     aria-label="Open composer actions"
                     aria-haspopup="menu"
                     aria-expanded={isAttachmentMenuOpen}
@@ -5815,6 +5828,18 @@ export default function ChatWindow() {
                   </button>
                   {isAttachmentMenuOpen && hasSession && (
                     <div className="absolute bottom-12 left-0 z-30 w-64 rounded-xl border border-neutral-700 bg-neutral-900 p-1 shadow-xl" role="menu" aria-label="Composer actions">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setIsAttachmentMenuOpen(false);
+                          photoInputRef.current?.click();
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-neutral-200 transition hover:bg-neutral-800"
+                      >
+                        <ImagePlus size={16} aria-hidden="true" />
+                        Attach a photo
+                      </button>
                       <button
                         type="button"
                         role="menuitem"
