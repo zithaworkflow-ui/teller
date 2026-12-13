@@ -2,9 +2,11 @@ import { NextResponse } from "next/server";
 import {
   callTellerAI,
   callTellerAIWithTools,
+  formatTellerAIReply,
   getAffordableOutputTokens,
   getConfiguredMaxThinkOutputTokens,
   isPromptTokenLimitError,
+  type TellerAIMessage,
   type TellerToolCall,
 } from "@/lib/ai";
 import { hasNvidiaChatProvider } from "@/lib/nvidia-chat";
@@ -1348,7 +1350,7 @@ async function runParallelResearch(
       turn === 0 &&
       composioDiscoveryTools.length > 0;
     const availableTools = isComposioDiscoveryTurn ? composioDiscoveryTools : tools;
-    let assistant: { content?: string | null; tool_calls?: TellerToolCall[] } | null = null;
+    let assistant: TellerAIMessage | null = null;
     let maxTokens: number | undefined = thinkMode ? thinkOutputTokenLimit : undefined;
     let compactPrompt = false;
     for (let attempt = 0; attempt < 4; attempt += 1) {
@@ -1620,7 +1622,7 @@ async function runParallelResearch(
         break;
       }
       if (isComposioDiscoveryTurn) continue;
-      reply = assistantContent || "Sorry, I could not generate a response.";
+      reply = formatTellerAIReply(assistant);
       completed = true;
       break;
     }

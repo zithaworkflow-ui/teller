@@ -1074,7 +1074,7 @@ async function readResearchResponse(
 }
 
 function FormattedMessage({ content, onCopyCode, showCodeCopy = true }: { content: string; onCopyCode: (code: string) => void; showCodeCopy?: boolean }) {
-  const blocks = content.split(/```([\w+-]*)\n?([\s\S]*?)```/g);
+  const blocks = content.split(/```([^\r\n]*)\r?\n([\s\S]*?)(?:\r?\n?```|$)/g);
   const output: ReactNode[] = [];
 
   for (let index = 0; index < blocks.length; index += 3) {
@@ -1183,7 +1183,7 @@ function FormattedMessage({ content, onCopyCode, showCodeCopy = true }: { conten
       });
     }
     if (index + 1 < blocks.length) {
-      const language = blocks[index + 1] || "code";
+      const language = blocks[index + 1].trim().split(/\s+/, 1)[0] || "code";
       const code = blocks[index + 2].trim();
       output.push(
         <div key={`code-${index}`} className="my-3 overflow-hidden rounded-lg border border-neutral-700 bg-neutral-950">
