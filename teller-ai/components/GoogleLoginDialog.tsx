@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import { useEffect, useState } from "react";
-import metallicTEmblem from "../Futuristic Metallic T Emblem.png";
+import metallicTEmblem from "../T.png";
 
 export default function GoogleLoginDialog({
   isOpen,

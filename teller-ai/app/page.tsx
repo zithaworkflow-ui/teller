@@ -1,7 +1,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { ArrowUpRight, Sparkles } from "lucide-react";
-import metallicTEmblem from "../Futuristic Metallic T Emblem.png";
+import metallicTEmblem from "../T.png";
 
 const capabilities = ["Research", "Writing", "Ideas", "Code"];
 
