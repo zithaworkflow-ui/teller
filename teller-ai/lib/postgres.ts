@@ -1116,11 +1116,12 @@ export async function getUserChatFiles(userId: string, limit: number, offset: nu
       FROM teller_chat_media
       WHERE user_id = $1 AND (
         content_type IN (
+          'application/zip',
           'application/pdf',
           'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
           'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
           'application/vnd.openxmlformats-officedocument.presentationml.presentation'
-        ) OR LOWER(file_name) LIKE '%.pdf' OR LOWER(file_name) LIKE '%.docx' OR LOWER(file_name) LIKE '%.xlsx' OR LOWER(file_name) LIKE '%.pptx'
+        ) OR LOWER(file_name) LIKE '%.zip' OR LOWER(file_name) LIKE '%.pdf' OR LOWER(file_name) LIKE '%.docx' OR LOWER(file_name) LIKE '%.xlsx' OR LOWER(file_name) LIKE '%.pptx'
       )
       ORDER BY created_at DESC, id DESC
       LIMIT $2 OFFSET $3

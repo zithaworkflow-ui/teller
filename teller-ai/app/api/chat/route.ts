@@ -97,6 +97,12 @@ import {
   CODE_AGENT_GITHUB_REPOSITORY,
   isAllowedCodeAgentAction,
 } from "@/lib/code-agent";
+import {
+  createCodeProjectArchive,
+  E2BCodeSandboxError,
+  isE2BCodeSandboxConfigured,
+  validateCodeProjectFiles,
+} from "@/lib/e2b-code-sandbox";
 
 export const runtime = "nodejs";
 
@@ -117,6 +123,13 @@ const COMPOSIO_META_TOOL_SLUGS = [
 type ChatAgent = "teller" | "maps" | "monday" | "code";
 const SHORT_AFFIRMATIVE_REPLY =
   /^(?:(?:yes|yeah|yep|sure)(?:[, ]+please)?|please(?: do)?|go ahead|do (?:it|that)|that works|sounds good|approved|confirm(?:ed)?|proceed|continue|done|okay|ok|let['’]s do it)[.! ]*$/i;
+const CODE_PROJECT_REQUEST =
+  /\b(?:create|build|generate|scaffold|write|develop|make|package|export)\b[\s\S]{0,100}\b(?:code(?:\s+project)?|source\s+files?|script|program|website|web\s+app|application|apps?|software\s+project|project\s+files?)\b/i;
+
+function isCodeProjectRequest(message: string) {
+  return CODE_PROJECT_REQUEST.test(message) &&
+    !/\b(?:how\s+to|explain|what\s+is|teach\s+me)\b/i.test(message);
+}
 
 function isAppActionDetailsReply(reply: string, assistantMessage: string) {
   const assistantRequestedDetails =
@@ -758,6 +771,7 @@ async function runParallelResearch(
   const latestUserContent = typeof latestUserMessage?.content === "string"
     ? latestUserMessage.content
     : "";
+  const codeProjectRequested = agentMode === "teller" && isCodeProjectRequest(latestUserContent);
   const latestUserIndex = latestUserMessage ? messages.lastIndexOf(latestUserMessage) : -1;
   const precedingMessage = latestUserIndex > 0 ? messages[latestUserIndex - 1] : null;
   const previousAssistantContext =
@@ -912,7 +926,9 @@ async function runParallelResearch(
   const powerpointSourceText = powerpointSourceBuffer
     ? await readPowerPointPresentation(powerpointSourceBuffer, signal)
     : null;
-  const toolIntent = isStandaloneAcknowledgement
+  const toolIntent = codeProjectRequested
+    ? "CHAT_ONLY"
+    : isStandaloneAcknowledgement
     ? "CHAT_ONLY"
     : await classifyToolIntent(latestUserContent, previousAssistantContext);
   const hasComposioIntent =
@@ -1032,7 +1048,7 @@ async function runParallelResearch(
     };
   }
 
-  if (toolIntent === "CHAT_ONLY" && !isSpecialtyAgent && !needsComposioTools) {
+  if (toolIntent === "CHAT_ONLY" && !isSpecialtyAgent && !needsComposioTools && !codeProjectRequested) {
     const response = await retryModelGeneration(
       () => callTellerAI(
         messages.map((message) => ({
@@ -1235,6 +1251,50 @@ async function runParallelResearch(
         },
       }]
     : [];
+  const codeProjectOpenAITools = codeProjectRequested
+    ? [{
+        type: "function" as const,
+        function: {
+          name: "E2B_CREATE_CODE_PROJECT",
+          description: "Create a downloadable ZIP archive for a code project requested by the user. Provide complete project files with relative paths and full UTF-8 contents. Use this tool exactly once to create the requested project; do not omit necessary files.",
+          parameters: {
+            type: "object",
+            properties: {
+              projectName: {
+                type: "string",
+                minLength: 1,
+                maxLength: 80,
+                description: "Short descriptive project name used for the ZIP filename.",
+              },
+              files: {
+                type: "array",
+                minItems: 1,
+                maxItems: 30,
+                items: {
+                  type: "object",
+                  properties: {
+                    path: {
+                      type: "string",
+                      minLength: 1,
+                      maxLength: 200,
+                      description: "Relative file path inside the project, such as src/index.ts.",
+                    },
+                    content: {
+                      type: "string",
+                      description: "Complete contents of this project file.",
+                    },
+                  },
+                  required: ["path", "content"],
+                  additionalProperties: false,
+                },
+              },
+            },
+            required: ["projectName", "files"],
+            additionalProperties: false,
+          },
+        },
+      }]
+    : [];
   const excelToolName = excelSourceSummary ? "EXCEL_EDIT_WORKBOOK" : "EXCEL_CREATE_WORKBOOK";
   const excelRowsSchema = {
     type: "array",
@@ -1314,6 +1374,7 @@ async function runParallelResearch(
   const maxTurns = MAX_TOOL_TURNS_PER_REQUEST;
   const tools = [
     ...parallelTools,
+    ...codeProjectOpenAITools,
     ...officeWordOpenAITools,
     ...excelOpenAITools,
     ...powerpointOpenAITools,
@@ -1323,6 +1384,7 @@ async function runParallelResearch(
   const toolMessages = messages;
   const researchSites = new Set<string>();
   const imageSearchResults: ParallelImageSearchResult[] = [];
+  const generatedCodeFiles: Array<{ id: string; fileName: string; contentType: string }> = [];
   const seenImageUrls = new Set<string>();
   let completed = false;
   let invalidModelOutputRetries = 0;
@@ -1367,8 +1429,14 @@ async function runParallelResearch(
           maxTokens,
           compactPrompt,
           thinkMode,
+          codeGeneration: codeProjectRequested,
           signal,
           systemPrompt: [
+            ...(codeProjectRequested
+              ? [
+                  "The user requested a downloadable code project. You must call E2B_CREATE_CODE_PROJECT with complete project files; do not only show code in chat. The E2B sandbox writes and packages the files into a ZIP but does not execute the generated project.",
+                ]
+              : []),
             ...(agentMode === "code"
               ? [
                   [
@@ -1638,6 +1706,54 @@ async function runParallelResearch(
       const parsedArguments = toolCallValidation.argumentsById.get(toolCall.id);
       if (!parsedArguments) {
         throw new Error("Teller AI returned tool arguments that were not validated.");
+      }
+      if (toolCall.function.name === "E2B_CREATE_CODE_PROJECT") {
+        if (!codeProjectRequested || !userId || userId === LOCAL_TEST_USER_ID) {
+          throw new E2BCodeSandboxError(
+            "Code project generation requires a signed-in primary chat user.",
+            "Sign in to generate and download code projects.",
+          );
+        }
+        if (!historyId || !persistGeneratedFiles) {
+          throw new E2BCodeSandboxError(
+            "A saved chat is required to persist the generated code archive.",
+            "Save this chat before generating a downloadable code project.",
+          );
+        }
+        const projectName = parsedArguments.projectName;
+        if (
+          typeof projectName !== "string" ||
+          !projectName.trim() ||
+          projectName.length > 80
+        ) {
+          throw new E2BCodeSandboxError("The generated project name is invalid.");
+        }
+
+        const files = validateCodeProjectFiles(parsedArguments.files);
+        const archive = await createCodeProjectArchive(projectName, files);
+        const mediaId = await saveUserChatMedia(
+          userId,
+          historyId,
+          archive.fileName,
+          archive.contentType,
+          archive.mediaData,
+        );
+        generatedCodeFiles.push({
+          id: mediaId,
+          fileName: archive.fileName,
+          contentType: archive.contentType,
+        });
+        toolMessages.push({
+          role: "tool",
+          tool_call_id: toolCall.id,
+          content: JSON.stringify({
+            status: "created",
+            fileName: archive.fileName,
+            fileCount: archive.fileCount,
+          }),
+        });
+        toolCallCount += 1;
+        continue;
       }
       if (
         toolCall.function.name === "EXCEL_CREATE_WORKBOOK" ||
@@ -2162,6 +2278,7 @@ async function runParallelResearch(
     commandChoices: translatedReply.choices,
     imageSearchResults,
     googleMapsEmbedUrl,
+    ...(generatedCodeFiles.length > 0 ? { generatedFiles: generatedCodeFiles } : {}),
     ...(recovered.errorIntent ? { errorIntent: recovered.errorIntent } : {}),
     ...(recovered.imageIntentHasOther !== undefined
       ? { imageIntentHasOther: recovered.imageIntentHasOther }
@@ -2170,6 +2287,7 @@ async function runParallelResearch(
 }
 
 function getChatStreamErrorMessage(error: unknown) {
+  if (error instanceof E2BCodeSandboxError) return error.userFacingMessage;
   if (error instanceof PowerPointMcpError) {
     return "The PowerPoint presentation could not be read or processed. Check the PowerPoint MCP configuration and try again.";
   }
@@ -2272,6 +2390,9 @@ function createResearchResponse(
           payload: {
             reply: answer,
             usageCount,
+            ...("generatedFiles" in result && Array.isArray(result.generatedFiles)
+              ? { documentFiles: result.generatedFiles }
+              : {}),
             ...(allChoices.length > 0 ? { choices: allChoices } : {}),
             ...(result.imageSearchResults.length > 0
               ? { imageSearchResults: result.imageSearchResults }
@@ -2359,6 +2480,33 @@ export async function POST(req: Request) {
       ? body.historyId
       : null;
     const persistGeneratedFiles = body.persistGeneratedFiles === true;
+    const codeProjectRequested = agentMode === "teller" && isCodeProjectRequest(latestContent);
+    if (codeProjectRequested) {
+      if (!userId) {
+        return NextResponse.json(
+          { error: "Sign in before generating a downloadable code project." },
+          { status: 401 },
+        );
+      }
+      if (userId === LOCAL_TEST_USER_ID) {
+        return NextResponse.json(
+          { error: "Code project generation is disabled for the local test account." },
+          { status: 403 },
+        );
+      }
+      if (!historyId || !persistGeneratedFiles) {
+        return NextResponse.json(
+          { error: "Save this chat before generating a downloadable code project." },
+          { status: 400 },
+        );
+      }
+      if (!isE2BCodeSandboxConfigured()) {
+        return NextResponse.json(
+          { error: "Code sandboxing is not configured on this server. Set E2B_API_KEY and try again." },
+          { status: 503 },
+        );
+      }
+    }
     if (persistGeneratedFiles && !userId) {
       return NextResponse.json(
         { error: "Your sign-in could not be verified. Sign in again before retaining generated files." },

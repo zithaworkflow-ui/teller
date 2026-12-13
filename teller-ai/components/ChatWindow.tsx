@@ -162,6 +162,7 @@ type ChatResponsePayload = {
   imageIntentHasOther?: boolean;
   choices?: unknown;
   imageSearchResults?: unknown;
+  documentFiles?: unknown;
   mapEmbedUrl?: unknown;
   error?: string;
   memoryAction?: boolean;
@@ -466,6 +467,20 @@ function getOfficeDocumentBrand(file: ChatDocumentFile) {
   return null;
 }
 
+function isGeneratedCodeArchive(value: unknown): value is ChatDocumentFile {
+  return typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    "id" in value &&
+    typeof value.id === "string" &&
+    /^[0-9a-f-]{36}$/i.test(value.id) &&
+    "fileName" in value &&
+    typeof value.fileName === "string" &&
+    value.fileName.toLowerCase().endsWith(".zip") &&
+    "contentType" in value &&
+    value.contentType === "application/zip";
+}
+
 function DocumentFileBadge({
   file,
   large = false,
@@ -522,7 +537,11 @@ function ChatDocumentCard({
           {file.fileName}
         </p>
         <p className="mt-1 text-xs text-neutral-400">
-          {brand ? `Microsoft ${brand.name} document` : "Document"}
+          {brand
+            ? `Microsoft ${brand.name} document`
+            : file.contentType === "application/zip"
+              ? "Code project archive"
+              : "Document"}
         </p>
       </div>
       <div
@@ -3371,6 +3390,13 @@ export default function ChatWindow() {
                 imageSearchResults: data.imageSearchResults
                   .filter(isSearchedImageResult)
                   .slice(0, 12),
+              }
+            : {}),
+          ...(Array.isArray(data.documentFiles)
+            ? {
+                documentFiles: data.documentFiles
+                  .filter(isGeneratedCodeArchive)
+                  .slice(0, 4),
               }
             : {}),
           ...(isPendingAppAction(data.pendingAction)

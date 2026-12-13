@@ -53,6 +53,7 @@ const MAX_MESSAGES = 40;
 const MAX_MESSAGE_CHARS = 12_000;
 const MAX_TOTAL_MESSAGE_CHARS = 90_000;
 const MAX_ALLOWED_OUTPUT_TOKENS = 2_048;
+const MAX_CODE_PROJECT_OUTPUT_TOKENS = 8_192;
 const MAX_THINK_MODE_OUTPUT_TOKENS = 8_192;
 const DEFAULT_MAX_OUTPUT_TOKENS = 2_048;
 
@@ -73,10 +74,14 @@ export function getConfiguredMaxThinkOutputTokens() {
   return Math.min(MAX_THINK_MODE_OUTPUT_TOKENS, Math.max(1, maximumTokens));
 }
 
-function getMaxTokens(requestedTokens?: number, thinkMode = false) {
+function getMaxTokens(requestedTokens?: number, thinkMode = false, codeGeneration = false) {
   const defaultTokens = getConfiguredMaxThinkOutputTokens();
-  const maximumTokens = thinkMode ? defaultTokens : MAX_ALLOWED_OUTPUT_TOKENS;
-  const tokens = requestedTokens ?? defaultTokens;
+  const maximumTokens = thinkMode
+    ? defaultTokens
+    : codeGeneration
+      ? MAX_CODE_PROJECT_OUTPUT_TOKENS
+      : MAX_ALLOWED_OUTPUT_TOKENS;
+  const tokens = requestedTokens ?? (codeGeneration ? maximumTokens : defaultTokens);
   return Math.min(maximumTokens, Math.max(thinkMode ? 1 : 16, tokens));
 }
 
@@ -143,6 +148,7 @@ async function callTellerAICompletion(
     toolChoice?: "auto" | "required" | "none";
     model?: string;
     thinkMode?: boolean;
+    codeGeneration?: boolean;
     signal?: AbortSignal;
   },
 ): Promise<TellerAIMessage> {
@@ -152,7 +158,7 @@ async function callTellerAICompletion(
   const data = await callNvidiaChatCompletion<{
     choices?: { message?: TellerAIMessage }[];
   }>({
-      max_tokens: getMaxTokens(options?.maxTokens, options?.thinkMode),
+      max_tokens: getMaxTokens(options?.maxTokens, options?.thinkMode, options?.codeGeneration),
       messages: [
         {
           role: "system",
@@ -196,6 +202,7 @@ export async function callTellerAIWithTools(
     toolChoice?: "auto" | "required" | "none";
     model?: string;
     thinkMode?: boolean;
+    codeGeneration?: boolean;
     signal?: AbortSignal;
   },
 ) {

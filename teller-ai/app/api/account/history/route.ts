@@ -32,6 +32,7 @@ type StoredFile = {
 
 const DOCUMENT_CONTENT_TYPES = new Set([
   "application/pdf",
+  "application/zip",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   "application/vnd.openxmlformats-officedocument.presentationml.presentation",
