@@ -5795,15 +5795,15 @@ export default function ChatWindow() {
                     onClick={() => setIsAttachmentMenuOpen((open) => !open)}
                     disabled={!hasSession || loading}
                     className="flex h-10 w-10 items-center justify-center rounded-full text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-white disabled:cursor-not-allowed disabled:bg-neutral-800 disabled:text-neutral-600 disabled:opacity-60 sm:h-11 sm:w-11"
-                    aria-label="Add attachment"
+                    aria-label="Open composer actions"
                     aria-haspopup="menu"
                     aria-expanded={isAttachmentMenuOpen}
-                    title={hasSession ? "Add attachment" : "Log in to attach files"}
+                    title={hasSession ? "Composer actions" : "Log in to attach files"}
                   >
-                    <Paperclip size={20} aria-hidden="true" />
+                    <X size={20} aria-hidden="true" />
                   </button>
                   {isAttachmentMenuOpen && hasSession && (
-                    <div className="absolute bottom-12 left-0 z-30 w-44 rounded-xl border border-neutral-700 bg-neutral-900 p-1 shadow-xl" role="menu" aria-label="Add attachment">
+                    <div className="absolute bottom-12 left-0 z-30 w-64 rounded-xl border border-neutral-700 bg-neutral-900 p-1 shadow-xl" role="menu" aria-label="Composer actions">
                       <button
                         type="button"
                         role="menuitem"
@@ -5816,6 +5816,42 @@ export default function ChatWindow() {
                         <Paperclip size={16} aria-hidden="true" />
                         Upload a file
                       </button>
+                      <div className="my-1 border-t border-neutral-800" role="separator" />
+                      {PROMPT_SUGGESTIONS.map((prompt) => {
+                        const Icon = prompt.icon;
+                        const isUnavailable = prompt.action === "code" && activeAgent !== "teller";
+                        return (
+                          <button
+                            key={prompt.action}
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              recordPromptUndo();
+                              setSelectedPromptAction(prompt.action);
+                              setSelectedImageTemplatePrompt(null);
+                              setSelectedWriteTemplatePrompt(null);
+                              setInput("");
+                              setIsAttachmentMenuOpen(false);
+                              promptSelectionRef.current = { start: 0, end: 0 };
+                              requestAnimationFrame(() => {
+                                const textarea = promptInputRef.current;
+                                textarea?.focus();
+                                textarea?.setSelectionRange(0, 0);
+                              });
+                            }}
+                            disabled={loading || isUnavailable}
+                            title={isUnavailable ? "Build a project is only available in the primary agent" : undefined}
+                            className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-neutral-200 transition hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            <Icon
+                              size={16}
+                              className={PROMPT_ACTION_ICON_COLORS[prompt.action]}
+                              aria-hidden="true"
+                            />
+                            {prompt.label}
+                          </button>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -6041,38 +6077,6 @@ export default function ChatWindow() {
                         </button>
                       ))}
                     </div>
-                  </section>
-                )}
-                {isMainAgentWelcome && messages.length > 0 && !selectedPromptAction && (
-                  <section aria-label="Suggested actions" className="mt-1 grid grid-cols-1 gap-1 px-1 pt-1">
-                    {PROMPT_SUGGESTIONS.filter((prompt) => hasSession || prompt.action !== "image").map((prompt) => (
-                      <button
-                        key={prompt.label}
-                        type="button"
-                        onClick={() => {
-                          recordPromptUndo();
-                          setSelectedPromptAction(prompt.action);
-                          setSelectedImageTemplatePrompt(null);
-                          setSelectedWriteTemplatePrompt(null);
-                          setInput("");
-                          promptSelectionRef.current = { start: 0, end: 0 };
-                          requestAnimationFrame(() => {
-                            const textarea = promptInputRef.current;
-                            textarea?.focus();
-                            textarea?.setSelectionRange(0, 0);
-                          });
-                        }}
-                        disabled={!hasSession || loading}
-                        className="flex min-h-10 w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm leading-5 text-neutral-200 transition hover:bg-neutral-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-sky-400 disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        <prompt.icon
-                          size={17}
-                          className={`shrink-0 ${PROMPT_ACTION_ICON_COLORS[prompt.action]}`}
-                          aria-hidden="true"
-                        />
-                        <span>{prompt.label}</span>
-                      </button>
-                    ))}
                   </section>
                 )}
                 {speechError && <p className="px-3 pt-2 text-xs text-rose-300" role="alert">{speechError}</p>}

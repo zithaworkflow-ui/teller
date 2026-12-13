@@ -2170,6 +2170,9 @@ async function runParallelResearch(
 }
 
 function getChatStreamErrorMessage(error: unknown) {
+  if (!process.env.NVIDIA_API_KEY) {
+    return "The primary Teller agent is unavailable because the server is missing NVIDIA_API_KEY.";
+  }
   if (error instanceof PowerPointMcpError) {
     return "The PowerPoint presentation could not be read or processed. Check the PowerPoint MCP configuration and try again.";
   }
