@@ -4943,104 +4943,100 @@ export default function ChatWindow() {
                 </div>
               ) : (
                 <>
-                  <section className="mb-8 rounded-2xl border border-sky-900/50 bg-sky-950/10 p-4 sm:p-5" aria-labelledby="custom-mcp-heading">
-                    <div className="flex flex-wrap items-start justify-between gap-3">
+                  <section className="mb-8 w-full max-w-4xl rounded-2xl border border-neutral-800 bg-neutral-900/50 p-3 sm:p-4" aria-labelledby="custom-mcp-heading">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
                       <div className="flex items-start gap-3">
-                        <Code2 size={20} className="mt-0.5 shrink-0 text-sky-300" aria-hidden="true" />
+                        <Code2 size={20} className="mt-0.5 shrink-0 text-neutral-300" aria-hidden="true" />
                         <div>
                           <h2 id="custom-mcp-heading" className="font-semibold text-white">Custom MCP tools</h2>
-                          <p className="mt-1 max-w-3xl text-sm leading-5 text-neutral-400">
-                            Choose a built-in workspace action or define a custom tool for any task you want. Custom handlers run in this chat&apos;s isolated E2B workspace with outbound network access disabled; every call requires your confirmation.
-                          </p>
                         </div>
                       </div>
                       <button
                         type="button"
                         onClick={() => setIsAddingCustomMcpTool((open) => !open)}
                         disabled={customMcpTools.length >= 10}
-                        className="shrink-0 rounded-lg border border-sky-800/70 px-3 py-2 text-sm font-medium text-sky-200 transition hover:bg-sky-950/50 disabled:cursor-not-allowed disabled:opacity-50"
+                        className="shrink-0 rounded-lg border border-neutral-700 px-3 py-1.5 text-sm font-medium text-neutral-200 transition hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         {isAddingCustomMcpTool ? "Close form" : "Add MCP tool"}
                       </button>
                     </div>
 
                     {isAddingCustomMcpTool && (
-                      <div className="mt-5 grid gap-4 border-t border-neutral-800 pt-4">
-                        <label className="grid gap-1.5 text-sm text-neutral-300">
-                          Tool type
-                          <select
-                            value={customMcpPreset}
-                            onChange={(event) => {
-                              const value = event.target.value;
-                              if (
-                                value === "custom" ||
-                                value === "list_files" ||
-                                value === "read_file" ||
-                                value === "write_file" ||
-                                value === "run_check"
-                              ) selectCustomMcpPreset(value);
-                            }}
-                            className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-white focus:border-sky-500 focus:outline-none"
-                          >
-                            <option value="custom">Custom handler</option>
-                            <option value="list_files">List workspace files</option>
-                            <option value="read_file">Read a workspace file</option>
-                            <option value="write_file">Write a workspace file</option>
-                            <option value="run_check">Run a project check</option>
-                          </select>
-                        </label>
-                        <div className="grid gap-4 sm:grid-cols-2">
-                          <label className="grid gap-1.5 text-sm text-neutral-300">
+                      <div className="mt-3 grid gap-2.5 border-t border-neutral-800 pt-3">
+                        <div className="grid gap-2.5 sm:grid-cols-3">
+                          <label className="grid gap-1 text-xs text-neutral-300">
+                            Tool type
+                            <select
+                              value={customMcpPreset}
+                              onChange={(event) => {
+                                const value = event.target.value;
+                                if (
+                                  value === "custom" ||
+                                  value === "list_files" ||
+                                  value === "read_file" ||
+                                  value === "write_file" ||
+                                  value === "run_check"
+                                ) selectCustomMcpPreset(value);
+                              }}
+                              className="h-9 rounded-lg border border-neutral-700 bg-neutral-950 px-3 text-sm text-white focus:border-neutral-500 focus:outline-none"
+                            >
+                              <option value="custom">Custom handler</option>
+                              <option value="list_files">List workspace files</option>
+                              <option value="read_file">Read a workspace file</option>
+                              <option value="write_file">Write a workspace file</option>
+                              <option value="run_check">Run a project check</option>
+                            </select>
+                          </label>
+                          <label className="grid gap-1 text-xs text-neutral-300">
                             Tool name
                             <input
                               value={customMcpToolName}
                               onChange={(event) => setCustomMcpToolName(event.target.value)}
                               maxLength={48}
                               placeholder="inspect_project"
-                              className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-white placeholder:text-neutral-600 focus:border-sky-500 focus:outline-none"
+                              className="h-9 rounded-lg border border-neutral-700 bg-neutral-950 px-3 text-sm text-white placeholder:text-neutral-600 focus:border-neutral-500 focus:outline-none"
                             />
                           </label>
-                          <label className="grid gap-1.5 text-sm text-neutral-300">
+                          <label className="grid gap-1 text-xs text-neutral-300">
                             Description
                             <input
                               value={customMcpToolDescription}
                               onChange={(event) => setCustomMcpToolDescription(event.target.value)}
                               maxLength={500}
                               placeholder="Describe when Teller should use this tool."
-                              className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-white placeholder:text-neutral-600 focus:border-sky-500 focus:outline-none"
+                              className="h-9 rounded-lg border border-neutral-700 bg-neutral-950 px-3 text-sm text-white placeholder:text-neutral-600 focus:border-neutral-500 focus:outline-none"
                             />
                           </label>
                         </div>
-                        <label className="grid gap-1.5 text-sm text-neutral-300">
-                          Input schema (JSON)
-                          <textarea
-                            value={customMcpToolSchema}
-                            onChange={(event) => setCustomMcpToolSchema(event.target.value)}
-                            rows={6}
-                            spellCheck={false}
-                            className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 font-mono text-xs leading-5 text-neutral-100 focus:border-sky-500 focus:outline-none"
-                          />
-                        </label>
-                        {customMcpPreset === "custom" ? (
-                          <label className="grid gap-1.5 text-sm text-neutral-300">
-                            JavaScript handler body
-                            <span className="text-xs text-neutral-500">
-                              Receives <code>args</code> and <code>workspaceDir</code>. Return a JSON-serializable result; use built-in Node modules only.
-                            </span>
+                        <div className="grid gap-2.5 lg:grid-cols-2">
+                          <label className="grid gap-1 text-xs text-neutral-300">
+                            Input schema (JSON)
                             <textarea
-                              value={customMcpToolCode}
-                              onChange={(event) => setCustomMcpToolCode(event.target.value)}
-                              rows={10}
-                              maxLength={16_000}
+                              value={customMcpToolSchema}
+                              onChange={(event) => setCustomMcpToolSchema(event.target.value)}
+                              rows={4}
                               spellCheck={false}
-                              className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 font-mono text-xs leading-5 text-neutral-100 focus:border-sky-500 focus:outline-none"
+                              className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 font-mono text-xs leading-5 text-neutral-100 focus:border-neutral-500 focus:outline-none"
                             />
                           </label>
-                        ) : (
-                          <p className="rounded-lg border border-neutral-800 bg-neutral-950 px-3 py-2 text-xs text-neutral-500">
-                            This tool type includes a workspace-only handler. Choose Custom handler to define another local action.
-                          </p>
-                        )}
+                          {customMcpPreset === "custom" ? (
+                            <label className="grid gap-1 text-xs text-neutral-300">
+                              JavaScript handler body
+                              <textarea
+                                value={customMcpToolCode}
+                                onChange={(event) => setCustomMcpToolCode(event.target.value)}
+                                rows={4}
+                                maxLength={16_000}
+                                spellCheck={false}
+                                className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 font-mono text-xs leading-5 text-neutral-100 focus:border-neutral-500 focus:outline-none"
+                              />
+                            </label>
+                          ) : (
+                            <div className="grid min-h-[112px] content-center rounded-lg border border-neutral-800 bg-neutral-950 px-3 py-2 text-xs text-neutral-500">
+                              Workspace-only handler included.
+                            </div>
+                          )}
+                        </div>
                         <div className="flex flex-wrap justify-end gap-2">
                           <button
                             type="button"
@@ -5056,7 +5052,7 @@ export default function ChatWindow() {
                             type="button"
                             onClick={() => void saveCustomMcpTool()}
                             disabled={isSavingCustomMcpTool}
-                            className="rounded-lg bg-sky-500 px-4 py-2 text-sm font-semibold text-neutral-950 transition hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-50"
+                            className="rounded-lg bg-white px-4 py-2 text-sm font-semibold text-neutral-950 transition hover:bg-neutral-200 disabled:cursor-not-allowed disabled:opacity-50"
                           >
                             {isSavingCustomMcpTool ? "Saving..." : "Save MCP tool"}
                           </button>
