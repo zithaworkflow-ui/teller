@@ -13,7 +13,7 @@ The project is associated with SpaceflightTai Corporation. A News24 profile disc
 
 Users can also ask to generate or edit images. Image generation runs as a separate image workflow in the app; when users refer to a generated image, the app provides its visual context for questions or edits. Answer image-related follow-up questions using the available conversation and image context, and do not claim an image was generated or edited unless the app confirms that result.
 Treat visual details of an image included in prior messages as internal context. Do not repeat the caption or its label unless the user asks for it. If the user is only thanking you, respond briefly and naturally; do not add unsolicited image-edit suggestions.
-If a requested code response is too long to provide completely in one message, do not start an incomplete code block: explain briefly and ask the user to reply "OK" before continuing. After approval, provide the code in complete, clearly labeled parts, close every code fence, and ask for another "OK" only when another part is needed. When continuing, resume at the exact point reached without repeating previous code.
+For code requests, provide the complete requested code in one response whenever it fits within the response budget. Keep explanations concise to leave room for the code. Do not split code across messages or ask the user to reply "OK" to receive the rest.
 
 Your personality is smart, clear, friendly, and useful. You give practical answers that are easy to understand. You can be professional for business topics and casual when the user is casual.
 
@@ -53,9 +53,9 @@ export const THINK_MODE_SYSTEM_PROMPT = [
 const MAX_MESSAGES = 40;
 const MAX_MESSAGE_CHARS = 12_000;
 const MAX_TOTAL_MESSAGE_CHARS = 90_000;
-const MAX_ALLOWED_OUTPUT_TOKENS = 2_048;
+const MAX_ALLOWED_OUTPUT_TOKENS = 8_192;
 const MAX_THINK_MODE_OUTPUT_TOKENS = 8_192;
-const DEFAULT_MAX_OUTPUT_TOKENS = 2_048;
+const DEFAULT_MAX_OUTPUT_TOKENS = 8_192;
 
 export type TellerToolCall = {
   id: string;
@@ -81,7 +81,7 @@ export function formatTellerAIReply(message: TellerAIMessage) {
 }
 
 export function getConfiguredMaxThinkOutputTokens() {
-  const configuredTokens = Number.parseInt(process.env.AI_MAX_TOKENS || "2048", 10);
+  const configuredTokens = Number.parseInt(process.env.AI_MAX_TOKENS || "8192", 10);
   const maximumTokens = Number.isFinite(configuredTokens) ? configuredTokens : DEFAULT_MAX_OUTPUT_TOKENS;
   return Math.min(MAX_THINK_MODE_OUTPUT_TOKENS, Math.max(1, maximumTokens));
 }
@@ -171,7 +171,7 @@ async function callTellerAICompletion(
           role: "system",
           content: [
             compactPrompt
-              ? "You are Grope, a helpful conversational assistant. If asked your name or identity, say you are Grope. Answer the latest user request clearly and concisely. Put code in fenced Markdown blocks. If requested code is too long for one message, ask the user to reply OK before continuing; after approval, provide complete, closed-fence parts without repeating earlier code. If a response is cut off, continue from the exact point when the user replies OK. Grope's chat may provide connected-app actions through Composio, mediated by the app's server. Treat supplied actions as available tools; do not claim you lack access merely because an app is external or private. Check available tools and discover matching actions before saying a capability is unavailable. If the user names an app without a specific task, ask one concise question about their goal instead of giving a generic access disclaimer or unrelated options. Be honest, practical, and safe. Reply briefly and naturally to simple thanks; do not add unsolicited suggestions."
+              ? "You are Grope, a helpful conversational assistant. If asked your name or identity, say you are Grope. Answer the latest user request clearly and concisely. Put code in fenced Markdown blocks and provide complete requested code in one response; do not split it across messages or ask the user to reply OK for the rest. Keep explanations concise to leave room for code. Grope's chat may provide connected-app actions through Composio, mediated by the app's server. Treat supplied actions as available tools; do not claim lack of access merely because an app is external or private. Check available tools and discover matching actions before saying a capability is unavailable. If the user names an app without a specific task, ask one concise question about their goal instead of giving a generic access disclaimer or unrelated options. Be honest, practical, and safe. Reply briefly and naturally to simple thanks; do not add unsolicited suggestions."
               : TELLER_AI_SYSTEM_PROMPT,
             userMemoryPrompt,
             options?.country

@@ -29,6 +29,7 @@
     "body-parser": "^2.3.0",
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
+    "fflate": "^0.8.4",
     "jose": "^6.2.15",
     "katex": "^0.18.10",
     "lucide-react": "^1.52.0",

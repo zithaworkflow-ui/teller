@@ -1342,7 +1342,7 @@ function FormattedMessage({
               )}
             </div>
           </div>
-          <pre className="overflow-x-auto p-3 text-xs leading-6 text-emerald-100"><code>{code}</code></pre>
+          <pre className="max-h-64 overflow-auto p-2 text-[11px] leading-5 text-emerald-100"><code>{code}</code></pre>
         </div>,
       );
     }
