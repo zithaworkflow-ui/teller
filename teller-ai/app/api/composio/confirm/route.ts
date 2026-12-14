@@ -319,6 +319,7 @@ export async function POST(req: Request) {
     }
 
     if (
+      !("toolSlug" in pendingAction) ||
       pendingAction.toolSlug !== "COMPOSIO_MULTI_EXECUTE_TOOL" ||
       typeof pendingAction.sessionId !== "string" ||
       !pendingAction.arguments ||

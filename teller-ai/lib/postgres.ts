@@ -45,6 +45,15 @@ export type AnomalyEvent = {
   lastSeenAt: string;
 };
 
+export type UserCustomMcpTool = {
+  id: string;
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  handlerCode: string;
+  createdAt: string;
+};
+
 const globalForPostgres = globalThis as typeof globalThis & {
   tellerPostgresPool?: Pool;
   tellerPostgresSchema?: Promise<void>;
@@ -160,6 +169,15 @@ async function ensureSchema() {
         )
       `);
       await getPool().query(`
+        CREATE TABLE IF NOT EXISTS teller_user_daily_code_build_usage (
+          user_id TEXT NOT NULL,
+          usage_date DATE NOT NULL,
+          usage_count INTEGER NOT NULL DEFAULT 0 CHECK (usage_count >= 0),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          PRIMARY KEY (user_id, usage_date)
+        )
+      `);
+      await getPool().query(`
         CREATE TABLE IF NOT EXISTS teller_user_profile_pictures (
           user_id TEXT PRIMARY KEY,
           content_type TEXT NOT NULL,
@@ -213,6 +231,35 @@ async function ensureSchema() {
           user_id TEXT NOT NULL,
           action JSONB NOT NULL,
           expires_at TIMESTAMPTZ NOT NULL
+        )
+      `);
+      await getPool().query(`
+        CREATE TABLE IF NOT EXISTS teller_custom_mcp_tools (
+          id UUID PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          name TEXT NOT NULL,
+          description TEXT NOT NULL,
+          input_schema JSONB NOT NULL,
+          handler_code TEXT NOT NULL,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          UNIQUE (user_id, name)
+        )
+      `);
+      await getPool().query(`
+        CREATE TABLE IF NOT EXISTS teller_custom_mcp_pending_actions (
+          id UUID PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          action JSONB NOT NULL,
+          expires_at TIMESTAMPTZ NOT NULL
+        )
+      `);
+      await getPool().query(`
+        CREATE TABLE IF NOT EXISTS teller_custom_mcp_sandboxes (
+          user_id TEXT NOT NULL,
+          history_id TEXT NOT NULL,
+          sandbox_id TEXT NOT NULL,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          PRIMARY KEY (user_id, history_id)
         )
       `);
       await getPool().query(`
@@ -350,6 +397,107 @@ export async function createGooglePendingAction(
   return id;
 }
 
+export async function getUserCustomMcpTools(userId: string): Promise<UserCustomMcpTool[]> {
+  await ensureSchema();
+  const result = await getPool().query<{
+    id: string;
+    name: string;
+    description: string;
+    input_schema: Record<string, unknown>;
+    handler_code: string;
+    created_at: Date;
+  }>(
+    `SELECT id, name, description, input_schema, handler_code, created_at
+     FROM teller_custom_mcp_tools WHERE user_id = $1 ORDER BY created_at`,
+    [userId],
+  );
+  return result.rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    description: row.description,
+    inputSchema: row.input_schema,
+    handlerCode: row.handler_code,
+    createdAt: row.created_at.toISOString(),
+  }));
+}
+
+export async function saveUserCustomMcpTool(
+  userId: string,
+  input: Omit<UserCustomMcpTool, "id" | "createdAt">,
+): Promise<UserCustomMcpTool> {
+  await ensureSchema();
+  const id = crypto.randomUUID();
+  const result = await getPool().query<{ created_at: Date }>(
+    `INSERT INTO teller_custom_mcp_tools
+      (id, user_id, name, description, input_schema, handler_code)
+     VALUES ($1, $2, $3, $4, $5::jsonb, $6)
+     RETURNING created_at`,
+    [id, userId, input.name, input.description, JSON.stringify(input.inputSchema), input.handlerCode],
+  );
+  return { ...input, id, createdAt: result.rows[0].created_at.toISOString() };
+}
+
+export async function deleteUserCustomMcpTool(userId: string, id: string): Promise<boolean> {
+  await ensureSchema();
+  const result = await getPool().query(
+    "DELETE FROM teller_custom_mcp_tools WHERE id = $1 AND user_id = $2",
+    [id, userId],
+  );
+  return result.rowCount === 1;
+}
+
+export async function createCustomMcpPendingAction(
+  userId: string,
+  action: Extract<PendingAppAction, { provider: "custom_mcp" }>,
+) {
+  await ensureSchema();
+  const id = crypto.randomUUID();
+  await getPool().query("DELETE FROM teller_custom_mcp_pending_actions WHERE expires_at <= NOW()");
+  await getPool().query(
+    "INSERT INTO teller_custom_mcp_pending_actions (id, user_id, action, expires_at) VALUES ($1, $2, $3::jsonb, NOW() + INTERVAL '10 minutes')",
+    [id, userId, JSON.stringify(action)],
+  );
+  return id;
+}
+
+export async function consumeCustomMcpPendingAction(
+  userId: string,
+  id: string,
+): Promise<Extract<PendingAppAction, { provider: "custom_mcp" }> | null> {
+  await ensureSchema();
+  const result = await getPool().query<{
+    action: Extract<PendingAppAction, { provider: "custom_mcp" }>;
+  }>(
+    "DELETE FROM teller_custom_mcp_pending_actions WHERE id = $1 AND user_id = $2 AND expires_at > NOW() RETURNING action",
+    [id, userId],
+  );
+  return result.rows[0]?.action ?? null;
+}
+
+export async function getUserCustomMcpSandboxId(userId: string, historyId: string) {
+  await ensureSchema();
+  const result = await getPool().query<{ sandbox_id: string }>(
+    "SELECT sandbox_id FROM teller_custom_mcp_sandboxes WHERE user_id = $1 AND history_id = $2",
+    [userId, historyId],
+  );
+  return result.rows[0]?.sandbox_id ?? null;
+}
+
+export async function saveUserCustomMcpSandboxId(
+  userId: string,
+  historyId: string,
+  sandboxId: string,
+) {
+  await ensureSchema();
+  await getPool().query(
+    `INSERT INTO teller_custom_mcp_sandboxes (user_id, history_id, sandbox_id)
+     VALUES ($1, $2, $3)
+     ON CONFLICT (user_id, history_id)
+     DO UPDATE SET sandbox_id = EXCLUDED.sandbox_id, updated_at = NOW()`,
+    [userId, historyId, sandboxId],
+  );
+}
+
 export async function consumeGooglePendingAction(userId: string, id: string) {
   await ensureCyberAgentSchema();
   const result = await getCyberAgentPool().query<{ action: GooglePendingAction }>(
@@ -452,6 +600,7 @@ export async function deleteUserAccountData(userId: string) {
         "DELETE FROM teller_chat_media WHERE user_id = $1",
         "DELETE FROM teller_user_voice_prompts WHERE user_id = $1",
         "DELETE FROM teller_user_daily_image_usage WHERE user_id = $1",
+        "DELETE FROM teller_user_daily_code_build_usage WHERE user_id = $1",
         "DELETE FROM teller_user_memories WHERE user_id = $1",
         "DELETE FROM teller_user_profile_pictures WHERE user_id = $1",
         "DELETE FROM teller_user_chat_data WHERE user_id = $1",
@@ -460,6 +609,9 @@ export async function deleteUserAccountData(userId: string) {
         "DELETE FROM teller_google_oauth_states WHERE user_id = $1",
         "DELETE FROM teller_google_pending_actions WHERE user_id = $1",
         "DELETE FROM teller_composio_pending_actions WHERE user_id = $1",
+        "DELETE FROM teller_custom_mcp_tools WHERE user_id = $1",
+        "DELETE FROM teller_custom_mcp_pending_actions WHERE user_id = $1",
+        "DELETE FROM teller_custom_mcp_sandboxes WHERE user_id = $1",
         "DELETE FROM teller_anomaly_events WHERE user_id = $1",
       ]);
       await deleteUserRows(getCyberAgentPool(), userId, [
@@ -770,6 +922,39 @@ export async function releaseUserDailyImageGeneration(userId: string, usageDate:
   await getPool().query(
     `
       UPDATE teller_user_daily_image_usage
+      SET usage_count = GREATEST(usage_count - 1, 0), updated_at = NOW()
+      WHERE user_id = $1 AND usage_date = $2
+    `,
+    [userId, usageDate],
+  );
+}
+
+export async function reserveUserDailyCodeBuild(
+  userId: string,
+  limit: number,
+  usageDate = getCurrentUsageDate(),
+) {
+  await ensureSchema();
+  const result = await getPool().query<{ usage_count: number }>(
+    `
+      INSERT INTO teller_user_daily_code_build_usage (user_id, usage_date, usage_count, updated_at)
+      VALUES ($1, $2, 1, NOW())
+      ON CONFLICT (user_id, usage_date) DO UPDATE SET
+        usage_count = teller_user_daily_code_build_usage.usage_count + 1,
+        updated_at = NOW()
+      WHERE teller_user_daily_code_build_usage.usage_count < $3
+      RETURNING usage_count
+    `,
+    [userId, usageDate, limit],
+  );
+  return result.rows[0]?.usage_count ?? null;
+}
+
+export async function releaseUserDailyCodeBuild(userId: string, usageDate: string) {
+  await ensureSchema();
+  await getPool().query(
+    `
+      UPDATE teller_user_daily_code_build_usage
       SET usage_count = GREATEST(usage_count - 1, 0), updated_at = NOW()
       WHERE user_id = $1 AND usage_date = $2
     `,
