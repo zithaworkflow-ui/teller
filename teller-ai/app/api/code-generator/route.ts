@@ -104,6 +104,12 @@ function toolArguments(value: string) {
   }
 }
 
+function isStaticHtmlProject(filePaths: Set<string>) {
+  return filePaths.has("index.html") && [...filePaths].every((filePath) =>
+    /\.(?:html|css|js|mjs|json|svg|png|jpe?g|gif|webp|ico|mp3|ogg|wav|mp4|webm|woff2?|ttf|otf)$/i.test(filePath),
+  );
+}
+
 export async function POST(request: Request) {
   let codeBuildReservation: { userId: string; usageDate: string } | null = null;
   try {
@@ -220,11 +226,13 @@ export async function POST(request: Request) {
         {
           role: "system",
           content: [
-            "You are an autonomous TypeScript project engineer working only in an isolated sandbox.",
+            "You are an autonomous software project engineer working only in an isolated sandbox.",
             "Create a complete, modular project for the user's request using write_files.",
-            "Use run_terminal only with its approved commands. Install dependencies, write meaningful unit tests, run npm test, and run a production build or typecheck successfully.",
+            "For projects that use an application toolchain, use run_terminal only with its approved commands. Install dependencies, write meaningful unit tests, run npm test, and run a production build or typecheck successfully.",
             "Fix failures by editing project files and rerunning the required checks.",
-            "Only call package_zip after npm test and either npm run build or a typecheck command have both succeeded.",
+            "For projects that use an application toolchain, only call package_zip after npm test and either npm run build or a typecheck command have both succeeded.",
+            "For a simple static HTML page or browser game, create a root index.html and keep it self-contained or use only browser-ready HTML, CSS, JavaScript, and static assets. Do not create package.json or run npm commands just for a static project; static-only projects can be packaged without tests or a build.",
+            "Projects containing package.json or non-static runtime source still require npm test and a successful build or typecheck before packaging.",
             "The archive must contain the complete project and must not include node_modules, .git, or environment secrets.",
             ...(sourceCode
               ? [
@@ -245,6 +253,7 @@ export async function POST(request: Request) {
       let projectName = "";
       let testsPassed = false;
       let buildOrTypecheckPassed = false;
+      const generatedFilePaths = new Set<string>();
       let finalMessage = "";
 
       for (let turn = 0; turn < MAX_TURNS; turn += 1) {
@@ -283,6 +292,7 @@ export async function POST(request: Request) {
                 await sandbox.files.write(`${PROJECT_DIRECTORY}/${file.path}`, file.content, {
                   signal: request.signal,
                 });
+                generatedFilePaths.add(file.path);
               }
               testsPassed = false;
               buildOrTypecheckPassed = false;
@@ -321,7 +331,10 @@ export async function POST(request: Request) {
               result = "The project name is invalid. Use a short name with letters, numbers, dots, underscores, or hyphens.";
             } else if (assistantMessage.tool_calls.length !== 1) {
               result = "Package the project in a separate tool call after all other work is complete.";
-            } else if (!testsPassed || !buildOrTypecheckPassed) {
+            } else if (
+              !isStaticHtmlProject(generatedFilePaths) &&
+              (!testsPassed || !buildOrTypecheckPassed)
+            ) {
               result = "Packaging is blocked until npm test and a build or typecheck both pass.";
             } else {
               const archivePath = "/home/user/generated-project.zip";

@@ -1,5 +1,9 @@
 import { callNvidiaModelCompletion } from "@/lib/nvidia-chat";
 import { NVIDIA_KIMI_K3_1_PRO_MODEL } from "@/lib/nvidia-ai";
+import { inferCodeIntentHeuristic, type CodeIntent } from "@/lib/code-intent-heuristic";
+
+export { inferCodeIntentHeuristic } from "@/lib/code-intent-heuristic";
+export type { CodeIntent } from "@/lib/code-intent-heuristic";
 
 type ChatCompletionResponse = {
   choices?: Array<{
@@ -8,8 +12,6 @@ type ChatCompletionResponse = {
     };
   }>;
 };
-
-export type CodeIntent = "PROJECT_ZIP" | "CODE_HELP";
 
 function normalizeClassification(content: unknown) {
   const text = typeof content === "string"
@@ -26,16 +28,6 @@ function normalizeClassification(content: unknown) {
     .replace(/<think>[\s\S]*?<\/think>/gi, " ")
     .trim()
     .toUpperCase();
-}
-
-export function inferCodeIntentHeuristic(prompt: string): CodeIntent {
-  const text = prompt.trim();
-  const projectAction = /\b(?:build|create|generate|make|scaffold|package|bundle|zip|export|download|turn|convert)\b/i;
-  const projectTarget = /\b(?:project|app|application|website|web\s+app|site|repository|repo|archive|zip)\b/i;
-
-  return projectAction.test(text) && projectTarget.test(text)
-    ? "PROJECT_ZIP"
-    : "CODE_HELP";
 }
 
 export async function classifyCodeIntent(prompt: string): Promise<CodeIntent> {

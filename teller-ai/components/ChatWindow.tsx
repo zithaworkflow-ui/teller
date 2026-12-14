@@ -54,6 +54,7 @@ import { encodeAudioChunksToWav } from "@/lib/recording-audio";
 import { getExplicitMemoryRequest } from "@/lib/user-memory";
 import { THINK_MODE_USAGE_COST } from "@/lib/plans";
 import { inferDocumentIntent } from "@/lib/document-intent";
+import { inferCodeIntentHeuristic } from "@/lib/code-intent-heuristic";
 import { formatTextForSpeech, splitTextForSpeech } from "@/lib/voice-format";
 import {
   analyzeChatAnomalies,
@@ -3170,10 +3171,15 @@ export default function ChatWindow() {
 
   async function sendMessage(messageText = input, imageEditReference?: Message, sourceCode?: string) {
     if (isImageTemplateLoading) return;
-    const requestPromptAction = sourceCode !== undefined ? "code" : selectedPromptAction;
     const trimmedMessage = messageText.trim();
     const submittedMessage = trimmedMessage;
     if (!submittedMessage) return;
+    const shouldBuildProject = activeAgent === "teller" &&
+      !selectedPromptAction &&
+      inferCodeIntentHeuristic(submittedMessage) === "PROJECT_ZIP";
+    const requestPromptAction = sourceCode !== undefined
+      ? "code"
+      : selectedPromptAction ?? (shouldBuildProject ? "code" : null);
     if (
       activeAgent === "code" &&
       !codeAgentAnomalyId &&
