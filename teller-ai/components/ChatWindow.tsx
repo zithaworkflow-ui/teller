@@ -1410,13 +1410,13 @@ function NeutronStarLoader() {
 }
 
 function AgentThinkingTasks({ currentTask }: { currentTask: number }) {
-  const tasks = ["Analysing", "Planning", "Analysed"];
+  const tasks = ["Analysing", "Planning", "Analysed", "Executing"];
 
   return (
     <div className="agent-thinking-tasks" aria-live="polite">
       {tasks.map((task, index) => {
         const isCurrent = index === currentTask;
-        const isComplete = index < currentTask || (currentTask === 2 && index === 2);
+        const isComplete = index < currentTask;
 
         return (
           <div
@@ -1607,7 +1607,7 @@ export default function ChatWindow() {
     if (!isThinking) return;
 
     const taskInterval = window.setInterval(() => {
-      setThinkingTaskIndex((current) => Math.min(current + 1, 2));
+      setThinkingTaskIndex((current) => Math.min(current + 1, 3));
     }, 1800);
 
     return () => window.clearInterval(taskInterval);
