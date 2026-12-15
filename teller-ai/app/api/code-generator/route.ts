@@ -263,6 +263,8 @@ export async function POST(request: Request) {
           messages,
           tools: codeGenerationTools,
           tool_choice: "auto",
+          temperature: 0.2,
+          max_tokens: 8_192,
         }, { signal: request.signal });
         const assistantMessage = response.choices[0]?.message;
         if (!assistantMessage) throw new Error("NVIDIA returned an empty code-generation response.");
@@ -432,8 +434,15 @@ export async function POST(request: Request) {
         console.error("Could not release failed code-build reservation:", releaseError);
       }
     }
+    const providerMessage = error instanceof Error
+      ? error.message.replace(/\s+/g, " ").trim().slice(0, 500)
+      : "";
     return NextResponse.json(
-      { error: "Project generation failed. Please try again." },
+      {
+        error: providerMessage
+          ? `Project generation failed: ${providerMessage}`
+          : "Project generation failed. Please try again.",
+      },
       { status: 500 },
     );
   }
