@@ -1409,6 +1409,39 @@ function NeutronStarLoader() {
   );
 }
 
+function AgentThinkingTasks({ currentTask }: { currentTask: number }) {
+  const tasks = ["Analysing", "Planning", "Analysed"];
+
+  return (
+    <div className="agent-thinking-tasks" aria-live="polite">
+      {tasks.map((task, index) => {
+        const isCurrent = index === currentTask;
+        const isComplete = index < currentTask || (currentTask === 2 && index === 2);
+
+        return (
+          <div
+            key={task}
+            className={`agent-thinking-task ${
+              isCurrent ? "agent-thinking-task--current" : ""
+            } ${isComplete ? "agent-thinking-task--complete" : ""}`}
+          >
+            <span className="agent-thinking-task__icon" aria-hidden="true">
+              {isComplete ? (
+                <Check size={12} strokeWidth={2.5} />
+              ) : isCurrent ? (
+                <LoaderCircle size={13} className="animate-spin" />
+              ) : (
+                <span className="agent-thinking-task__dot" />
+              )}
+            </span>
+            <span>{task}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export default function ChatWindow() {
   const { user, isAuthenticated, isLoading: isAuthLoading, loginWithRedirect, logout, getAccessTokenSilently } = useAppAuth();
   const isDeveloperAccount = Boolean(
@@ -1554,6 +1587,7 @@ export default function ChatWindow() {
   const isGeneratingImage = activeHistoryId !== null && generatingImageHistoryIds.has(activeHistoryId);
   const [imageGenerationProgress, setImageGenerationProgress] = useState(0);
   const isThinking = loading && activeAgent === "teller" && !isGeneratingImage;
+  const [thinkingTaskIndex, setThinkingTaskIndex] = useState(0);
 
   useEffect(() => {
     if (!isGeneratingImage) {
@@ -1568,6 +1602,16 @@ export default function ChatWindow() {
 
     return () => window.clearInterval(progressInterval);
   }, [isGeneratingImage]);
+
+  useEffect(() => {
+    if (!isThinking) return;
+
+    const taskInterval = window.setInterval(() => {
+      setThinkingTaskIndex((current) => Math.min(current + 1, 2));
+    }, 1800);
+
+    return () => window.clearInterval(taskInterval);
+  }, [isThinking]);
 
   const isRecordingRef = useRef(false);
   const isStartingRecordingRef = useRef(false);
@@ -3256,6 +3300,7 @@ export default function ChatWindow() {
     setMessages(updatedMessages);
     promptUndoStackRef.current = [];
     setInput("");
+    setThinkingTaskIndex(0);
     setCodeAgentAnomalyId(null);
     setSelectedPromptAction(null);
     setSelectedImageTemplatePrompt(null);
@@ -6000,7 +6045,10 @@ export default function ChatWindow() {
                     </span>
                   </div>
                 ) : (
-                  <NeutronStarLoader />
+                  <div className="flex items-center gap-3">
+                    <NeutronStarLoader />
+                    <AgentThinkingTasks currentTask={thinkingTaskIndex} />
+                  </div>
                 )}
               </div>
             )}
