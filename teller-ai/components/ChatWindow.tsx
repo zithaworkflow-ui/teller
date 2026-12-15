@@ -5,6 +5,7 @@ import AnamCallButton from "@/components/AnamCallButton";
 import PayPalUpgradeButton from "@/components/PayPalUpgradeButton";
 import Image from "next/image";
 import {
+  Archive,
   ArrowUp,
   ArrowLeft,
   AlertTriangle,
@@ -589,6 +590,7 @@ function DocumentFileBadge({
 }) {
   const brand = getOfficeDocumentBrand(file);
   const extension = file.fileName.split(".").pop()?.toUpperCase();
+  const isZip = file.fileName.toLowerCase().endsWith(".zip") || file.contentType === "application/zip";
   const iconUrl = brand
     ? `https://static2.sharepointonline.com/files/fabric/assets/item-types/96/${brand.extension.toLowerCase()}.svg`
     : null;
@@ -603,6 +605,11 @@ function DocumentFileBadge({
     >
       {iconUrl ? (
         <Image src={iconUrl} alt="" width={96} height={96} unoptimized className="h-full w-full object-contain" />
+      ) : isZip ? (
+        <>
+          <Archive size={large ? 56 : 40} className="text-neutral-400" aria-hidden="true" />
+          <span className="text-[9px] font-bold leading-none tracking-wide text-neutral-300">ZIP</span>
+        </>
       ) : (
         <>
           <FileText size={22} className="text-neutral-400" aria-hidden="true" />
@@ -624,6 +631,7 @@ function ChatDocumentCard({
 }) {
   const [isDownloadMenuOpen, setIsDownloadMenuOpen] = useState(false);
   const brand = getOfficeDocumentBrand(file);
+  const isZip = file.fileName.toLowerCase().endsWith(".zip") || file.contentType === "application/zip";
 
   return (
     <article className={`mb-3 ${compact ? "inline-flex w-fit" : "flex w-full"} max-w-full items-center gap-3 rounded-xl border border-neutral-700/80 bg-neutral-900/80 p-3 text-neutral-200 shadow-sm`}>
@@ -636,7 +644,7 @@ function ChatDocumentCard({
           {file.fileName}
         </p>
         <p className="mt-1 text-xs text-neutral-400">
-          {brand ? `Microsoft ${brand.name} document` : "Document"}
+          {brand ? `Microsoft ${brand.name} document` : isZip ? "ZIP archive" : "Document"}
         </p>
       </div>
       <div
@@ -5812,17 +5820,19 @@ export default function ChatWindow() {
                   {message.role === "assistant" && message.createdAt && projectDownloads[
                     `${activeHistoryId}:${message.createdAt}`
                   ] && (
-                    <button
-                      type="button"
-                      onClick={() => void downloadAccountFile(
-                        projectDownloads[`${activeHistoryId}:${message.createdAt}`].fileId,
-                        projectDownloads[`${activeHistoryId}:${message.createdAt}`].fileName,
-                      ).catch((error: unknown) => setSpeechError(getErrorMessage(error)))}
-                      className="mt-4 inline-flex items-center gap-2 rounded-lg border border-violet-400/40 bg-violet-500/10 px-4 py-2.5 text-sm font-medium text-violet-100 transition hover:bg-violet-500/20"
-                    >
-                      <Download size={16} aria-hidden="true" />
-                      Download {projectDownloads[`${activeHistoryId}:${message.createdAt}`].fileName}
-                    </button>
+                    <ChatDocumentCard
+                      file={{
+                        id: projectDownloads[`${activeHistoryId}:${message.createdAt}`].fileId,
+                        fileName: projectDownloads[`${activeHistoryId}:${message.createdAt}`].fileName,
+                        contentType: "application/zip",
+                      }}
+                      compact={isPrimaryAgentSession}
+                      onDownload={() => {
+                        const download = projectDownloads[`${activeHistoryId}:${message.createdAt}`];
+                        void downloadAccountFile(download.fileId, download.fileName)
+                          .catch((error: unknown) => setSpeechError(getErrorMessage(error)));
+                      }}
+                    />
                   )}
                 </div>
                 {message.role === "assistant" &&

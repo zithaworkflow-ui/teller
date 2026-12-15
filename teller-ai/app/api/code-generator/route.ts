@@ -4,6 +4,7 @@ import { Sandbox } from "@e2b/code-interpreter";
 import { getAuthenticatedUser } from "@/lib/auth0-auth";
 import { classifyCodeIntent } from "@/lib/code-intent";
 import { codeGenerationTools } from "@/lib/code-generation-tools";
+import { formatCodingSkills, selectCodingSkills } from "@/lib/coding-skills";
 import { getNvidiaChatConfig } from "@/lib/nvidia-ai";
 import {
   getCurrentUsageDate,
@@ -209,6 +210,7 @@ export async function POST(request: Request) {
     }
 
     const nvidiaConfig = getNvidiaChatConfig();
+    const codingSkills = formatCodingSkills(selectCodingSkills(prompt, sourceCode));
     const openai = new OpenAI({
       apiKey: nvidiaConfig.apiKey,
       baseURL: process.env.NVIDIA_OPENAI_BASE_URL?.trim() || "https://integrate.api.nvidia.com/v1",
@@ -227,6 +229,8 @@ export async function POST(request: Request) {
           role: "system",
           content: [
             "You are an autonomous software project engineer working only in an isolated sandbox.",
+            "Apply the following selected coding skills as project-specific engineering guidance:",
+            codingSkills,
             "Create a complete, modular project for the user's request using write_files.",
             "For projects that use an application toolchain, use run_terminal only with its approved commands. Install dependencies, write meaningful unit tests, run npm test, and run a production build or typecheck successfully.",
             "Fix failures by editing project files and rerunning the required checks.",
