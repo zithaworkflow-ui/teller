@@ -1513,9 +1513,6 @@ export default function ChatWindow() {
   const [input, setInput] = useState("");
   const [codeAgentAnomalyId, setCodeAgentAnomalyId] = useState<string | null>(null);
   const [selectedPromptAction, setSelectedPromptAction] = useState<PromptAction | null>(null);
-  const [projectDownloads, setProjectDownloads] = useState<
-    Record<string, { fileId: string; fileName: string }>
-  >({});
   const [selectedImageTemplatePrompt, setSelectedImageTemplatePrompt] = useState<string | null>(null);
   const [selectedWriteTemplatePrompt, setSelectedWriteTemplatePrompt] = useState<string | null>(null);
   const [showImageLoginPrompt, setShowImageLoginPrompt] = useState(false);
@@ -3463,9 +3460,12 @@ export default function ChatWindow() {
             "Your project is ready to download.",
           createdAt: Date.now(),
           file: null,
+          documentFiles: [{
+            id: fileId,
+            fileName,
+            contentType: "application/zip",
+          }],
         };
-        const downloadKey = `${requestHistoryId}:${assistantMessage.createdAt}`;
-        setProjectDownloads((previous) => ({ ...previous, [downloadKey]: download }));
         const nextMessages = [...updatedMessages, assistantMessage];
         if (activeHistoryIdRef.current === requestHistoryId) setMessages(nextMessages);
         updateHistoryMessages(requestHistoryId, nextMessages, { agent: "teller" });
@@ -5817,23 +5817,6 @@ export default function ChatWindow() {
                     />
                   )}
                   </span>
-                  {message.role === "assistant" && message.createdAt && projectDownloads[
-                    `${activeHistoryId}:${message.createdAt}`
-                  ] && (
-                    <ChatDocumentCard
-                      file={{
-                        id: projectDownloads[`${activeHistoryId}:${message.createdAt}`].fileId,
-                        fileName: projectDownloads[`${activeHistoryId}:${message.createdAt}`].fileName,
-                        contentType: "application/zip",
-                      }}
-                      compact={isPrimaryAgentSession}
-                      onDownload={() => {
-                        const download = projectDownloads[`${activeHistoryId}:${message.createdAt}`];
-                        void downloadAccountFile(download.fileId, download.fileName)
-                          .catch((error: unknown) => setSpeechError(getErrorMessage(error)));
-                      }}
-                    />
-                  )}
                 </div>
                 {message.role === "assistant" &&
                   activeAgent === "teller" &&
@@ -6265,7 +6248,7 @@ export default function ChatWindow() {
                     aria-expanded={isAttachmentMenuOpen}
                     title={hasSession ? "Composer actions" : "Log in to attach files"}
                   >
-                    <X size={20} className="rotate-45 text-sky-400" aria-hidden="true" />
+                    <X size={20} className="rotate-45 text-neutral-300" aria-hidden="true" />
                   </button>
                   {isAttachmentMenuOpen && hasSession && (
                     <div className="absolute bottom-12 left-0 z-30 w-64 rounded-xl border border-neutral-700 bg-neutral-900 p-1 shadow-xl" role="menu" aria-label="Composer actions">
