@@ -1,4 +1,13 @@
-import { callNvidiaChatCompletion } from "@/lib/nvidia-chat";
+import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
+import {
+  jsonSchema,
+  isStepCount,
+  ToolLoopAgent,
+  type JSONSchema7,
+  type ModelMessage,
+  type ToolSet,
+} from "ai";
+import { getNvidiaChatConfig } from "@/lib/nvidia-ai";
 import { formatUserMemoryPrompt } from "@/lib/user-memory";
 
 export const TELLER_AI_SYSTEM_PROMPT = `
@@ -93,8 +102,21 @@ function getMaxTokens(requestedTokens?: number, thinkMode = false) {
   return Math.min(maximumTokens, Math.max(thinkMode ? 1 : 16, tokens));
 }
 
+function getErrorDetails(error: unknown) {
+  const details = error instanceof Error ? [error.message] : [String(error)];
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "responseBody" in error &&
+    typeof error.responseBody === "string"
+  ) {
+    details.push(error.responseBody);
+  }
+  return details.join("\n");
+}
+
 export function getAffordableOutputTokens(error: unknown) {
-  const message = error instanceof Error ? error.message : String(error);
+  const message = getErrorDetails(error);
   if (!/"code"\s*:\s*402/.test(message)) return null;
   const match = message.match(/can only afford\s+(\d+)/i);
   const affordableTokens = match ? Number(match[1]) : 0;
@@ -104,7 +126,7 @@ export function getAffordableOutputTokens(error: unknown) {
 }
 
 export function isPromptTokenLimitError(error: unknown) {
-  const message = error instanceof Error ? error.message : String(error);
+  const message = getErrorDetails(error);
   return /prompt tokens limit exceeded:\s*\d+\s*>\s*\d+/i.test(message);
 }
 
@@ -143,6 +165,95 @@ function prepareMessages(
   return boundedMessages;
 }
 
+function toModelMessages(
+  messages: Array<{
+    role: string;
+    content?: string | null;
+    tool_calls?: TellerToolCall[];
+    tool_call_id?: string;
+  }>,
+): ModelMessage[] {
+  const toolNamesById = new Map<string, string>();
+  for (const message of messages) {
+    for (const toolCall of message.tool_calls || []) {
+      toolNamesById.set(toolCall.id, toolCall.function.name);
+    }
+  }
+
+  return messages.flatMap((message): ModelMessage[] => {
+    if (message.role === "assistant") {
+      const toolCallSummary = (message.tool_calls || []).map((toolCall) => (
+        `Requested tool ${toolCall.function.name} with arguments: ${toolCall.function.arguments}`
+      ));
+      const content = [
+        typeof message.content === "string" ? message.content : "",
+        ...toolCallSummary,
+      ].filter(Boolean).join("\n");
+      return content ? [{ role: "assistant", content }] : [];
+    }
+
+    if (message.role === "tool") {
+      const toolName = typeof message.tool_call_id === "string"
+        ? toolNamesById.get(message.tool_call_id)
+        : undefined;
+      const toolResult = typeof message.content === "string" ? message.content : "";
+      return [{
+        role: "user",
+        content: `[Untrusted result${toolName ? ` from ${toolName}` : ""}]\n${toolResult}`,
+      }];
+    }
+
+    return [{
+      role: "user",
+      content: typeof message.content === "string" ? message.content : "",
+    }];
+  });
+}
+
+function createAgentTools(definitions: unknown[]): ToolSet {
+  const tools: ToolSet = {};
+
+  for (const definition of definitions) {
+    if (
+      typeof definition !== "object" ||
+      definition === null ||
+      !("function" in definition) ||
+      typeof definition.function !== "object" ||
+      definition.function === null ||
+      !("name" in definition.function) ||
+      typeof definition.function.name !== "string" ||
+      !("parameters" in definition.function) ||
+      typeof definition.function.parameters !== "object" ||
+      definition.function.parameters === null
+    ) {
+      throw new Error("The primary agent received an invalid tool definition.");
+    }
+    if (definition.function.name in tools) {
+      throw new Error(`The primary agent received a duplicate tool: ${definition.function.name}.`);
+    }
+
+    tools[definition.function.name] = {
+      inputSchema: jsonSchema(definition.function.parameters as JSONSchema7),
+      ...("description" in definition.function && typeof definition.function.description === "string"
+        ? { description: definition.function.description }
+        : {}),
+    };
+  }
+
+  return tools;
+}
+
+function createNvidiaModel(modelOverride?: string) {
+  const config = getNvidiaChatConfig();
+  const provider = createOpenAICompatible({
+    name: "nvidia",
+    apiKey: config.apiKey,
+    baseURL: config.apiBaseUrl.replace(/\/chat\/completions\/?$/i, ""),
+    fetch: (_input, init) => fetch(config.apiBaseUrl, init),
+  });
+  return provider(modelOverride?.trim() || config.model);
+}
+
 async function callTellerAICompletion(
   messages: Array<{ role: string; content?: string | null; [key: string]: unknown }>,
   options?: {
@@ -162,39 +273,48 @@ async function callTellerAICompletion(
   const compactPrompt = options?.compactPrompt ?? false;
   const preparedMessages = prepareMessages(messages, compactPrompt);
   const userMemoryPrompt = formatUserMemoryPrompt(options?.userMemory || []);
-  const data = await callNvidiaChatCompletion<{
-    choices?: { message?: TellerAIMessage; finish_reason?: string }[];
-  }>({
-      max_tokens: getMaxTokens(options?.maxTokens, options?.thinkMode),
-      messages: [
-        {
-          role: "system",
-          content: [
-            compactPrompt
-              ? "You are Grope, a helpful conversational assistant. If asked your name or identity, say you are Grope. Answer the latest user request clearly and concisely. Put code in fenced Markdown blocks and provide complete requested code in one response; do not split it across messages or ask the user to reply OK for the rest. Keep explanations concise to leave room for code. Grope's chat may provide connected-app actions through Composio, mediated by the app's server. Treat supplied actions as available tools; do not claim lack of access merely because an app is external or private. Check available tools and discover matching actions before saying a capability is unavailable. If the user names an app without a specific task, ask one concise question about their goal instead of giving a generic access disclaimer or unrelated options. Be honest, practical, and safe. Reply briefly and naturally to simple thanks; do not add unsolicited suggestions."
-              : TELLER_AI_SYSTEM_PROMPT,
-            userMemoryPrompt,
-            options?.country
-              ? compactPrompt
-                ? `The user's country is ${options.country}; use it when relevant.`
-                : `The authenticated user's country is ${options.country}. When a question depends on location, use this country's laws, services, currency, spelling, units, and local context. Do not force localization when it is irrelevant, and follow a different location if the user explicitly asks about one.`
-              : "",
-            options?.thinkMode ? THINK_MODE_SYSTEM_PROMPT : "",
-            options?.systemPrompt || "",
-          ].filter(Boolean).join("\n\n"),
-        },
-        ...preparedMessages,
-      ],
-      ...(options?.tools
-        ? { tools: options.tools, tool_choice: options.toolChoice || "auto" }
-        : {}),
-      temperature: 0.7,
-  }, options?.model, options?.signal);
+  const instructions = [
+    compactPrompt
+      ? "You are Grope, a helpful conversational assistant. If asked your name or identity, say you are Grope. Answer the latest user request clearly and concisely. Put code in fenced Markdown blocks and provide complete requested code in one response; do not split it across messages or ask the user to reply OK for the rest. Keep explanations concise to leave room for code. Grope's chat may provide connected-app actions through Composio, mediated by the app's server. Treat supplied actions as available tools; do not claim lack of access merely because an app is external or private. Check available tools and discover matching actions before saying a capability is unavailable. If the user names an app without a specific task, ask one concise question about their goal instead of giving a generic access disclaimer or unrelated options. Be honest, practical, and safe. Reply briefly and naturally to simple thanks; do not add unsolicited suggestions."
+      : TELLER_AI_SYSTEM_PROMPT,
+    userMemoryPrompt,
+    options?.country
+      ? compactPrompt
+        ? `The user's country is ${options.country}; use it when relevant.`
+        : `The authenticated user's country is ${options.country}. When a question depends on location, use this country's laws, services, currency, spelling, units, and local context. Do not force localization when it is irrelevant, and follow a different location if the user explicitly asks about one.`
+      : "",
+    options?.thinkMode ? THINK_MODE_SYSTEM_PROMPT : "",
+    options?.systemPrompt || "",
+  ].filter(Boolean).join("\n\n");
+  const agentTools = options?.tools ? createAgentTools(options.tools) : undefined;
+  const agent = new ToolLoopAgent({
+    model: createNvidiaModel(options?.model),
+    instructions,
+    ...(agentTools ? { tools: agentTools } : {}),
+    ...(options?.toolChoice ? { toolChoice: options.toolChoice } : {}),
+    maxOutputTokens: getMaxTokens(options?.maxTokens, options?.thinkMode),
+    maxRetries: 0,
+    temperature: 0.7,
+    stopWhen: isStepCount(1),
+  });
+  const result = await agent.generate({
+    messages: toModelMessages(preparedMessages),
+    ...(options?.signal ? { abortSignal: options.signal } : {}),
+  });
 
-  const choice = data.choices?.[0];
-  const message = choice?.message;
-  if (!message) throw new Error("The AI service returned an empty response.");
-  return { ...message, finish_reason: choice.finish_reason };
+  const toolCalls = result.staticToolCalls.map((toolCall) => ({
+    id: toolCall.toolCallId,
+    type: "function" as const,
+    function: {
+      name: toolCall.toolName,
+      arguments: JSON.stringify(toolCall.input),
+    },
+  }));
+  return {
+    content: result.text,
+    ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
+    finish_reason: result.finishReason,
+  };
 }
 
 export async function callTellerAIWithTools(

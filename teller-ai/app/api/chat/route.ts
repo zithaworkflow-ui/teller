@@ -421,7 +421,16 @@ function sanitizeToolArguments(value: unknown, depth = 0): unknown {
 
 function isRetryableModelError(error: unknown) {
   const message = error instanceof Error ? error.message : String(error);
-  return /NVIDIA chat request failed \((?:408|409|425|429|5\d\d)\)/i.test(message) ||
+  const statusCode = isRecord(error) && typeof error.statusCode === "number"
+    ? error.statusCode
+    : null;
+  return (statusCode !== null &&
+      (statusCode === 408 ||
+        statusCode === 409 ||
+        statusCode === 425 ||
+        statusCode === 429 ||
+        (statusCode >= 500 && statusCode <= 599))) ||
+    /NVIDIA chat request failed \((?:408|409|425|429|5\d\d)\)/i.test(message) ||
     /\b(?:fetch failed|network error|ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket hang up)\b/i.test(message);
 }
 
