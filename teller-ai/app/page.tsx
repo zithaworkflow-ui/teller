@@ -1,6 +1,6 @@
 import Image from "next/image";
 import Link from "next/link";
-import { ArrowUpRight, Sparkles } from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
 import metallicTEmblem from "../T.png";
 
 const capabilities = ["Research", "Writing", "Ideas", "Code"];
@@ -95,9 +95,6 @@ export default function HomePage() {
                       Find your next bright idea.
                     </p>
                   </div>
-                  <span className="mb-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-blue-100/20 bg-black/70 text-sky-200 backdrop-blur">
-                    <Sparkles aria-hidden="true" className="h-4 w-4" />
-                  </span>
                 </div>
               </div>
             </div>

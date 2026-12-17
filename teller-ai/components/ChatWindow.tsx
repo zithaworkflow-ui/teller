@@ -54,7 +54,10 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, ty
 import { encodeAudioChunksToWav } from "@/lib/recording-audio";
 import { getExplicitMemoryRequest } from "@/lib/user-memory";
 import { THINK_MODE_USAGE_COST } from "@/lib/plans";
-import { inferDocumentIntent } from "@/lib/document-intent";
+import {
+  inferDocumentIntent,
+  requestsImagesInDocument,
+} from "@/lib/document-intent";
 import { inferCodeIntentHeuristic } from "@/lib/code-intent-heuristic";
 import { formatTextForSpeech, splitTextForSpeech } from "@/lib/voice-format";
 import {
@@ -800,8 +803,13 @@ function isExplicitImageGenerationRequest(prompt: string) {
   const asksHowTo = /\b(?:how to|how do i|how can i)\b/i.test(prompt);
   const generationAction = /\b(?:create|generate|draw|design|make|produce|render|paint|illustrate)\b/i;
   const asksToDrawSubject = /\b(?:draw|paint|illustrate)\s+(?:me\s+)?(?:a|an)\s+\w+/i.test(prompt);
+  const explicitlyGeneratesImage = /\b(?:create|generate|draw|design|make|produce|render|paint|illustrate)\s+(?:(?:me|us)\s+)?(?:(?:a|an|the|new|original|custom)\s+)?(?:pic|picture|image|photo|photograph|artwork|illustration|drawing|painting|logo|icon|avatar|poster|banner|wallpaper|diagram|graphic|thumbnail|cover art)\b/i.test(prompt) ||
+    asksToDrawSubject;
   const requestsVisual = /\b(?:i want|i need|i would like|i'd like)\b[\s\S]{0,50}\b(?:image|picture|photo|photograph|artwork|illustration|drawing|painting|logo|icon|avatar|poster|banner|wallpaper|diagram|graphic|thumbnail|cover art)\b/i.test(prompt) ||
     /\b(?:show|give)\s+me\b[\s\S]{0,35}\b(?:image|picture|photo|photograph|artwork|illustration|drawing|painting)\b[\s\S]{0,30}\bof\b/i.test(prompt);
+  if (inferDocumentIntent(prompt) && requestsImagesInDocument(prompt)) {
+    return !asksForPrompt && !asksHowTo && explicitlyGeneratesImage;
+  }
   return !asksForPrompt &&
     !asksHowTo &&
     ((generationAction.test(prompt) && IMAGE_ARTIFACT_PATTERN.test(prompt)) ||
@@ -3245,7 +3253,9 @@ export default function ChatWindow() {
     const thinkUsageLimitMessage = "Think mode uses two chats per response. Turn it off or upgrade your plan to continue.";
     const requestController = new AbortController();
     let requestTimedOut = false;
-    const requestWatchdogMs = 5 * 60 * 1000;
+    const requestWatchdogMs = requestPromptAction === "code"
+      ? 30 * 60 * 1000
+      : 5 * 60 * 1000;
     const requestWatchdog = window.setTimeout(() => {
       requestTimedOut = true;
       setHistoryLoading(requestHistoryId, false);
@@ -3457,10 +3467,41 @@ export default function ChatWindow() {
             ...(sourceCode !== undefined ? { sourceCode } : {}),
           }),
         });
-        let response = await sendCodeRequest(token);
-        if (response.status === 401) {
-          token = await getAccessTokenSilently({ cacheMode: "off" });
-          response = await sendCodeRequest(token);
+        const sendCodeStatusRequest = (jobId: string, accessToken: string) => fetch(
+          `/api/code-generator?jobId=${encodeURIComponent(jobId)}`,
+          {
+            headers: { Authorization: `Bearer ${accessToken}` },
+            cache: "no-store",
+            signal: requestController.signal,
+          },
+        );
+        const sendAuthorizedCodeRequest = async (send: (accessToken: string) => Promise<Response>) => {
+          let response = await send(token);
+          if (response.status === 401) {
+            token = await getAccessTokenSilently({ cacheMode: "off" });
+            response = await send(token);
+          }
+          return response;
+        };
+        let response = await sendAuthorizedCodeRequest(sendCodeRequest);
+        if (response.status === 202) {
+          const queuedResult: unknown = await response.json();
+          const jobId =
+            typeof queuedResult === "object" &&
+            queuedResult !== null &&
+            !Array.isArray(queuedResult) &&
+            "jobId" in queuedResult &&
+            typeof queuedResult.jobId === "string"
+              ? queuedResult.jobId
+              : "";
+          if (!jobId) throw new Error("The project generation job was not queued correctly.");
+          do {
+            await new Promise<void>((resolve) => window.setTimeout(resolve, 2_500));
+            requestController.signal.throwIfAborted();
+            response = await sendAuthorizedCodeRequest(
+              (accessToken) => sendCodeStatusRequest(jobId, accessToken),
+            );
+          } while (response.status === 202);
         }
         if (!response.ok) {
           const result: unknown = await response.json();

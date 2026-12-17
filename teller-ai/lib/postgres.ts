@@ -54,6 +54,26 @@ export type UserCustomMcpTool = {
   createdAt: string;
 };
 
+export type CodeGenerationJob = {
+  id: string;
+  userId: string;
+  historyId: string;
+  prompt: string;
+  sourceCode: string | null;
+  usageDate: string;
+  usageReserved: boolean;
+  workerId: string;
+};
+
+export type UserCodeGenerationJob = {
+  id: string;
+  status: "queued" | "running" | "completed" | "failed";
+  mediaId: string | null;
+  projectName: string | null;
+  message: string | null;
+  error: string | null;
+};
+
 const globalForPostgres = globalThis as typeof globalThis & {
   tellerPostgresPool?: Pool;
   tellerPostgresSchema?: Promise<void>;
@@ -176,6 +196,30 @@ async function ensureSchema() {
           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
           PRIMARY KEY (user_id, usage_date)
         )
+      `);
+      await getPool().query(`
+        CREATE TABLE IF NOT EXISTS teller_code_generation_jobs (
+          id UUID PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          history_id TEXT NOT NULL,
+          prompt TEXT NOT NULL,
+          source_code TEXT,
+          usage_date DATE NOT NULL,
+          usage_reserved BOOLEAN NOT NULL DEFAULT FALSE,
+          status TEXT NOT NULL DEFAULT 'queued'
+            CHECK (status IN ('queued', 'running', 'completed', 'failed')),
+          worker_id TEXT,
+          media_id UUID,
+          project_name TEXT,
+          message TEXT,
+          error TEXT,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `);
+      await getPool().query(`
+        CREATE INDEX IF NOT EXISTS teller_code_generation_jobs_queue_idx
+        ON teller_code_generation_jobs (status, created_at)
       `);
       await getPool().query(`
         CREATE TABLE IF NOT EXISTS teller_user_profile_pictures (
@@ -597,6 +641,7 @@ export async function deleteUserAccountData(userId: string) {
       await ensureCyberAgentSchema();
 
       await deleteUserRows(getPool(), userId, [
+        "DELETE FROM teller_code_generation_jobs WHERE user_id = $1",
         "DELETE FROM teller_chat_media WHERE user_id = $1",
         "DELETE FROM teller_user_voice_prompts WHERE user_id = $1",
         "DELETE FROM teller_user_daily_image_usage WHERE user_id = $1",
@@ -960,6 +1005,227 @@ export async function releaseUserDailyCodeBuild(userId: string, usageDate: strin
     `,
     [userId, usageDate],
   );
+}
+
+export async function enqueueCodeGenerationJob(input: {
+  userId: string;
+  historyId: string;
+  prompt: string;
+  sourceCode: string | null;
+  usageDate: string;
+  usageReserved: boolean;
+}) {
+  await ensureSchema();
+  const jobId = crypto.randomUUID();
+  await getPool().query(
+    `
+      INSERT INTO teller_code_generation_jobs
+        (id, user_id, history_id, prompt, source_code, usage_date, usage_reserved)
+      VALUES ($1, $2, $3, $4, $5, $6, $7)
+    `,
+    [
+      jobId,
+      input.userId,
+      input.historyId,
+      input.prompt,
+      input.sourceCode,
+      input.usageDate,
+      input.usageReserved,
+    ],
+  );
+  return jobId;
+}
+
+export async function getUserCodeGenerationJob(userId: string, jobId: string): Promise<UserCodeGenerationJob | null> {
+  await ensureSchema();
+  const result = await getPool().query<{
+    id: string;
+    status: UserCodeGenerationJob["status"];
+    media_id: string | null;
+    project_name: string | null;
+    message: string | null;
+    error: string | null;
+  }>(
+    `
+      SELECT id, status, media_id, project_name, message, error
+      FROM teller_code_generation_jobs
+      WHERE user_id = $1 AND id = $2
+    `,
+    [userId, jobId],
+  );
+  const row = result.rows[0];
+  return row
+    ? {
+        id: row.id,
+        status: row.status,
+        mediaId: row.media_id,
+        projectName: row.project_name,
+        message: row.message,
+        error: row.error,
+      }
+    : null;
+}
+
+export async function claimCodeGenerationJob(workerId: string): Promise<CodeGenerationJob | null> {
+  await ensureSchema();
+  const client = await getPool().connect();
+  try {
+    await client.query("BEGIN");
+    const result = await client.query<{
+      id: string;
+      user_id: string;
+      history_id: string;
+      prompt: string;
+      source_code: string | null;
+      usage_date: string;
+      usage_reserved: boolean;
+    }>(
+      `
+        SELECT id, user_id, history_id, prompt, source_code, usage_date, usage_reserved
+        FROM teller_code_generation_jobs
+        WHERE status = 'queued'
+          OR (status = 'running' AND updated_at < NOW() - INTERVAL '3 minutes')
+        ORDER BY created_at
+        LIMIT 1
+        FOR UPDATE SKIP LOCKED
+      `,
+    );
+    const row = result.rows[0];
+    if (!row) {
+      await client.query("COMMIT");
+      return null;
+    }
+    await client.query(
+      `
+        UPDATE teller_code_generation_jobs
+        SET status = 'running', worker_id = $2, updated_at = NOW()
+        WHERE id = $1
+      `,
+      [row.id, workerId],
+    );
+    await client.query("COMMIT");
+    return {
+      id: row.id,
+      userId: row.user_id,
+      historyId: row.history_id,
+      prompt: row.prompt,
+      sourceCode: row.source_code,
+      usageDate: row.usage_date,
+      usageReserved: row.usage_reserved,
+      workerId,
+    };
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export async function heartbeatCodeGenerationJob(jobId: string, workerId: string) {
+  await ensureSchema();
+  const result = await getPool().query(
+    `
+      UPDATE teller_code_generation_jobs
+      SET updated_at = NOW()
+      WHERE id = $1 AND worker_id = $2 AND status = 'running'
+    `,
+    [jobId, workerId],
+  );
+  return result.rowCount === 1;
+}
+
+export async function completeCodeGenerationJob(input: {
+  job: CodeGenerationJob;
+  fileName: string;
+  projectName: string;
+  message: string;
+  mediaData: Buffer;
+}) {
+  await ensureSchema();
+  const client = await getPool().connect();
+  try {
+    await client.query("BEGIN");
+    const jobResult = await client.query(
+      `
+        SELECT id FROM teller_code_generation_jobs
+        WHERE id = $1 AND worker_id = $2 AND status = 'running'
+        FOR UPDATE
+      `,
+      [input.job.id, input.job.workerId],
+    );
+    if (jobResult.rowCount !== 1) {
+      await client.query("ROLLBACK");
+      return null;
+    }
+    const mediaId = crypto.randomUUID();
+    await client.query(
+      `
+        INSERT INTO teller_chat_media
+          (id, user_id, history_id, file_name, content_type, file_size, media_data)
+        VALUES ($1, $2, $3, $4, 'application/zip', $5, $6)
+      `,
+      [
+        mediaId,
+        input.job.userId,
+        input.job.historyId,
+        input.fileName,
+        input.mediaData.length,
+        input.mediaData,
+      ],
+    );
+    await client.query(
+      `
+        UPDATE teller_code_generation_jobs
+        SET status = 'completed', media_id = $2, project_name = $3, message = $4,
+            prompt = '', source_code = NULL, updated_at = NOW()
+        WHERE id = $1
+      `,
+      [input.job.id, mediaId, input.projectName, input.message.slice(0, 1000)],
+    );
+    await client.query("COMMIT");
+    return mediaId;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export async function failCodeGenerationJob(job: CodeGenerationJob, error: string) {
+  await ensureSchema();
+  const client = await getPool().connect();
+  try {
+    await client.query("BEGIN");
+    const result = await client.query<{ usage_reserved: boolean; user_id: string; usage_date: string }>(
+      `
+        UPDATE teller_code_generation_jobs
+        SET status = 'failed', error = $3, prompt = '', source_code = NULL, updated_at = NOW()
+        WHERE id = $1 AND worker_id = $2 AND status = 'running'
+        RETURNING usage_reserved, user_id, usage_date
+      `,
+      [job.id, job.workerId, error.slice(0, 500)],
+    );
+    const failed = result.rows[0];
+    if (failed?.usage_reserved) {
+      await client.query(
+        `
+          UPDATE teller_user_daily_code_build_usage
+          SET usage_count = GREATEST(usage_count - 1, 0), updated_at = NOW()
+          WHERE user_id = $1 AND usage_date = $2
+        `,
+        [failed.user_id, failed.usage_date],
+      );
+    }
+    await client.query("COMMIT");
+    return Boolean(failed);
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 export async function getUserChatData(userId: string): Promise<UserChatData | null> {

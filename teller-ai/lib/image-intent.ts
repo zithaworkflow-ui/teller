@@ -22,6 +22,7 @@ export async function classifyImageGenerationIntent(
           "Use IMAGE_ONLY for requests to create, edit, vary, or visually portray an image when there is no separate non-image request.",
           "Use IMAGE_AND_OTHER when an image request is combined with any other task, such as answering a question, researching, searching existing images, or using an app or integration.",
           "A request to create or generate an original image, illustration, or visual to include in a document is an image request combined with a document task; classify it as IMAGE_AND_OTHER.",
+          "Do not classify a request to insert, attach, or use an existing, uploaded, searched, or researched image in a document as image generation. That is a document task, not a request to create an image.",
           "A request to create, edit, or format a document file, including a PowerPoint or presentation, is not an image-generation request unless it separately asks to generate or edit an image.",
           "Use CHAT_ONLY for requests to find or search for existing images, questions about images, image descriptions, and requests to write or improve an image prompt without generating an image.",
           "If a reference image is provided, choose an IMAGE label only when the user asks to create or change an image, not when asking about its contents.",
