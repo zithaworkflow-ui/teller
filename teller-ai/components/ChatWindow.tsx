@@ -4641,7 +4641,7 @@ export default function ChatWindow() {
               )}
               <button
                 type="button"
-                className="chat-new-button mb-3 w-full rounded-lg bg-white px-4 py-2 font-medium text-black transition-colors hover:bg-neutral-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
+                className="chat-new-button mb-3 w-full rounded-lg border border-neutral-300/70 bg-white px-3 py-1.5 text-xs font-medium text-black transition-colors hover:bg-neutral-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
                 onClick={() => createNewChat()}
               >
                 New Chat
@@ -4749,43 +4749,56 @@ export default function ChatWindow() {
           {/* Profile / user management at bottom */}
           <div className="mt-4 border-t border-neutral-800 pt-3">
             {isAuthLoading ? (
-              <div className="px-3 py-2 text-sm text-neutral-400">Loading account...</div>
+              <div className="px-3 py-2 text-xs text-neutral-400">Loading account...</div>
             ) : hasSession ? (
               <>
-                <button onClick={() => setIsProfileOpen((s) => !s)} className="flex w-full items-center gap-3 rounded-md px-3 py-2 hover:bg-neutral-800">
-                  <img
-                    src={accountProfile.picture}
-                    alt={accountProfile.name}
-                    className="h-8 w-8 shrink-0 rounded-full object-cover"
-                  />
-                  <div className="min-w-0 text-left">
-                    <div className="truncate text-white">{accountProfile.name}</div>
-                    <div className="text-xs text-neutral-400">{accountProfile.email}</div>
-                  </div>
-                  <div className="text-neutral-400">{isProfileOpen ? '▾' : '▸'}</div>
+                <button
+                  type="button"
+                  onClick={() => setIsProfileOpen((open) => !open)}
+                  aria-expanded={isProfileOpen}
+                  aria-controls="chat-sidebar-account-details"
+                  className="flex w-full items-center justify-between rounded-md px-3 py-1.5 text-left hover:bg-neutral-800"
+                >
+                  <span className="inline-flex h-6 items-center rounded-md border border-neutral-100/70 bg-gradient-to-r from-neutral-400 via-neutral-100 to-neutral-300 px-2.5 text-[11px] font-semibold leading-none text-neutral-950 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_0_14px_rgba(212,212,216,0.16)]">
+                    {planName}
+                  </span>
+                  <span className="text-xs text-neutral-400" aria-hidden="true">{isProfileOpen ? "▾" : "▸"}</span>
                 </button>
 
-                {isProfileOpen && (
-                  <div className="mt-2 space-y-2 text-sm">
-                    <button type="button" onClick={openUserPanel} className="w-full rounded px-3 py-2 text-left hover:bg-neutral-800">Account Settings</button>
-                    <button type="button" onClick={() => loginWithRedirect({ appState: { returnTo: "/chat" } })} className="w-full rounded px-3 py-2 text-left hover:bg-neutral-800">Switch account</button>
-                    <button type="button" onClick={() => {
-                      void logout({ logoutParams: { returnTo: typeof window !== "undefined" ? window.location.origin : undefined } });
-                    }} className="w-full rounded px-3 py-2 text-left hover:bg-neutral-800">Log out</button>
+                <div
+                  id="chat-sidebar-account-details"
+                  className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
+                    isProfileOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"
+                  }`}
+                  aria-hidden={!isProfileOpen}
+                  inert={!isProfileOpen}
+                >
+                  <div className="min-h-0 overflow-hidden">
+                    <div className="mt-2 flex items-center gap-3 rounded-md px-3 py-2">
+                      <img
+                        src={accountProfile.picture}
+                        alt={accountProfile.name}
+                        className="h-8 w-8 shrink-0 rounded-full object-cover"
+                      />
+                      <div className="min-w-0 text-left">
+                        <div className="truncate text-sm text-white">{accountProfile.name}</div>
+                        <div className="truncate text-xs text-neutral-400">{accountProfile.email}</div>
+                      </div>
+                    </div>
+                    <div className="space-y-1 text-xs">
+                      <button type="button" onClick={openUserPanel} className="w-full rounded px-3 py-1.5 text-left hover:bg-neutral-800">Account Settings</button>
+                      <button type="button" onClick={() => loginWithRedirect({ appState: { returnTo: "/chat" } })} className="w-full rounded px-3 py-1.5 text-left hover:bg-neutral-800">Switch account</button>
+                      <button type="button" onClick={() => {
+                        void logout({ logoutParams: { returnTo: typeof window !== "undefined" ? window.location.origin : undefined } });
+                      }} className="w-full rounded px-3 py-1.5 text-left hover:bg-neutral-800">Log out</button>
+                    </div>
                   </div>
-                )}
+                </div>
               </>
             ) : (
               <button type="button" onClick={() => loginWithRedirect({ appState: { returnTo: "/chat" } })} className="w-full rounded-md bg-white px-4 py-2 text-sm font-medium text-black">
                 Log in
               </button>
-            )}
-            {hasSession && (
-              <div className="mt-2 flex justify-end px-3">
-                <span className="inline-flex h-6 items-center rounded-md border border-neutral-100/70 bg-gradient-to-r from-neutral-400 via-neutral-100 to-neutral-300 px-2.5 text-[11px] font-semibold leading-none text-neutral-950 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_0_14px_rgba(212,212,216,0.16)]">
-                  {planName}
-                </span>
-              </div>
             )}
           </div>
         </div>
