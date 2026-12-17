@@ -4499,16 +4499,16 @@ export default function ChatWindow() {
               </div>
             </div>
 
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               <button
                 type="button"
                 onClick={() => switchMode("teller")}
                 aria-current={activeAgent === "teller" ? "page" : undefined}
-                className={`chat-sidebar-page-button flex w-full items-center gap-2 rounded-lg px-4 py-2 text-left font-medium transition hover:bg-neutral-800 ${
+                className={`chat-sidebar-page-button flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left text-xs font-medium transition hover:bg-neutral-800 ${
                   activeAgent === "teller" ? "bg-neutral-800 text-white" : "text-neutral-300"
                 }`}
               >
-                <Orbit size={18} strokeWidth={1.8} aria-hidden="true" />
+                <Orbit size={16} strokeWidth={1.8} aria-hidden="true" />
                 <span className="flex-1">Main agent</span>
               </button>
               <button
@@ -4520,33 +4520,33 @@ export default function ChatWindow() {
                 aria-label={isHistorySearchOpen ? "Close chat history search" : "Search chat history"}
                 aria-expanded={isHistorySearchOpen}
                 aria-controls="chat-history-search"
-                className={`chat-sidebar-page-button flex w-full items-center gap-2 rounded-lg px-4 py-2 text-left font-medium transition hover:bg-neutral-800 ${
+                className={`chat-sidebar-page-button flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left text-xs font-medium transition hover:bg-neutral-800 ${
                   isHistorySearchOpen ? "bg-neutral-800 text-white" : "text-neutral-300"
                 }`}
               >
-                <Search size={18} aria-hidden="true" />
+                <Search size={16} aria-hidden="true" />
                 Search chats
               </button>
               <button
                 type="button"
                 onClick={openGeneratedImageHistory}
                 aria-current={isImageHistoryOpen ? "page" : undefined}
-                className={`chat-sidebar-page-button flex w-full items-center gap-2 rounded-lg px-4 py-2 text-left font-medium transition hover:bg-neutral-800 ${
+                className={`chat-sidebar-page-button flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left text-xs font-medium transition hover:bg-neutral-800 ${
                   isImageHistoryOpen ? "bg-neutral-800 text-white" : "text-neutral-300"
                 }`}
               >
-                <Images size={18} aria-hidden="true" />
+                <Images size={16} aria-hidden="true" />
                 File history
               </button>
               <button
                 type="button"
                 onClick={openTools}
                 aria-current={isToolsOpen ? "page" : undefined}
-                className={`chat-sidebar-page-button flex w-full items-center gap-2 rounded-lg px-4 py-2 text-left font-medium transition hover:bg-neutral-800 ${
+                className={`chat-sidebar-page-button flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left text-xs font-medium transition hover:bg-neutral-800 ${
                   isToolsOpen ? "bg-neutral-800 text-white" : "text-neutral-300"
                 }`}
               >
-                <Wrench size={18} aria-hidden="true" />
+                <Wrench size={16} aria-hidden="true" />
                 Tools
               </button>
               <div className="relative">
@@ -4556,11 +4556,11 @@ export default function ChatWindow() {
                   aria-expanded={isExploreMenuOpen}
                   aria-haspopup="menu"
                   aria-controls="explore-agent-menu"
-                  className={`chat-sidebar-page-button flex w-full items-center gap-2 rounded-lg px-4 py-2 text-left font-medium transition hover:bg-neutral-800 ${
+                  className={`chat-sidebar-page-button flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left text-xs font-medium transition hover:bg-neutral-800 ${
                     isExploreMenuOpen ? "bg-neutral-800 text-white" : "text-neutral-300"
                   }`}
                 >
-                  <LayoutGrid size={18} aria-hidden="true" />
+                  <LayoutGrid size={16} aria-hidden="true" />
                   <span className="flex-1">Explore</span>
                   <ChevronRight size={16} aria-hidden="true" />
                 </button>
