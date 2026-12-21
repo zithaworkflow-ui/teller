@@ -1,4 +1,9 @@
-import { getNvidiaAIConfig, getNvidiaChatConfig } from "@/lib/nvidia-ai";
+import {
+  getNvidiaAIConfig,
+  getNvidiaChatConfig,
+  getNvidiaClassifierModel,
+  NVIDIA_DECISION_URL,
+} from "@/lib/nvidia-ai";
 
 export function hasNvidiaChatProvider() {
   return Boolean(process.env.NVIDIA_API_KEY);

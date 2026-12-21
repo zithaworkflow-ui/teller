@@ -1,9 +1,11 @@
 export const NVIDIA_CHAT_COMPLETIONS_URL =
   "https://integrate.api.nvidia.com/v1/chat/completions";
+export const NVIDIA_DECISION_URL =
+  "https://integrate.api.nvidia.com/v1/systemone";
 export const NVIDIA_DEFAULT_MODEL =
   "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning";
 export const NVIDIA_DEFAULT_CHAT_MODEL = "nvidia/nemotron-3.5-bolt-e4b";
-export const NVIDIA_KIMI_K3_1_PRO_MODEL = "moonshotai/kimi-k3.1-pro";
+export const NVIDIA_NEMOTRON_3_5_DECISION_8B_MODEL = "nvidia/nemotron-3.5-decision-8b";
 
 export function getNvidiaAIConfig() {
   const apiKey = process.env.NVIDIA_API_KEY;
@@ -25,8 +27,12 @@ export function getNvidiaChatConfig() {
   };
 }
 
+export function getNvidiaClassifierModel() {
+  return process.env.NVIDIA_CLASSIFIER_MODEL?.trim() ||
+    NVIDIA_NEMOTRON_3_5_DECISION_8B_MODEL;
+}
+
 export function getNvidiaComposioDiscoveryModel() {
   return process.env.NVIDIA_COMPOSIO_DISCOVERY_MODEL?.trim() ||
-    process.env.NVIDIA_CLASSIFIER_MODEL?.trim() ||
-    NVIDIA_KIMI_K3_1_PRO_MODEL;
+    getNvidiaClassifierModel();
 }
