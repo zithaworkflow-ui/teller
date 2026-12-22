@@ -7,6 +7,18 @@ export type E2BSandboxOptions = {
   signal?: AbortSignal;
 };
 
+export function buildE2BToolchainCommand() {
+  return [
+    "apt-get update",
+    "apt-get install -y ca-certificates curl zip",
+    "curl -fsSL https://deb.nodesource.com/setup_22.x | bash -",
+    "apt-get install -y nodejs",
+    "node --version",
+    "npm --version",
+    "zip -v",
+  ].join(" && ");
+}
+
 export function getE2BApiKey() {
   const apiKey = process.env.E2B_API_KEY?.trim();
   if (!apiKey) {

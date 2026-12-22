@@ -1,7 +1,7 @@
 import OpenAI from "openai";
 import { codeGenerationTools } from "@/lib/code-generation-tools";
 import { formatCodingSkills, selectCodingSkills } from "@/lib/coding-skills";
-import { createE2BSandbox } from "@/lib/e2b-sandbox";
+import { buildE2BToolchainCommand, createE2BSandbox } from "@/lib/e2b-sandbox";
 import { getNvidiaChatConfig } from "@/lib/nvidia-ai";
 
 const PROJECT_DIRECTORY = "/home/user/project";
@@ -123,6 +123,16 @@ export async function generateCodeProject(
   });
 
   try {
+    const toolchain = await sandbox.commands.run(buildE2BToolchainCommand(), {
+      cwd: "/home/user",
+      timeoutMs: COMMAND_TIMEOUT_MS,
+      signal,
+    });
+    if (toolchain.exitCode !== 0) {
+      throw new Error(
+        `Failed to prepare the E2B Node.js toolchain (exit ${toolchain.exitCode}). ${toolchain.stderr.slice(-2000)}`,
+      );
+    }
     await sandbox.commands.run(`mkdir -p ${PROJECT_DIRECTORY}`, {
       cwd: "/home/user",
       signal,
