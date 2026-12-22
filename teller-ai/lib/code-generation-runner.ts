@@ -106,6 +106,7 @@ export async function generateCodeProject(
     maxRetries: 1,
   });
   const sandbox = await createE2BSandbox({
+    allowInternetAccess: true,
     timeoutMs: 60 * 60 * 1000,
     signal,
   });

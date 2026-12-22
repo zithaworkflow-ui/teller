@@ -3019,7 +3019,11 @@ export default function ChatWindow() {
       setShowImageLoginPrompt(true);
       return;
     }
-    if (monthlyChatCount >= usageLimit && !getExplicitMemoryRequest(submittedMessage)) return;
+    if (
+      requestPromptAction !== "code" &&
+      monthlyChatCount >= usageLimit &&
+      !getExplicitMemoryRequest(submittedMessage)
+    ) return;
     const requestHistoryId = activeHistoryIdRef.current;
     if (!requestHistoryId) return;
     if (requestHistoryId && loadingHistoryIdsRef.current.has(requestHistoryId)) return;

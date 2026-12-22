@@ -1,18 +1,11 @@
 import { NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/auth0-auth";
-import { classifyCodeIntent } from "@/lib/code-intent";
 import {
   enqueueCodeGenerationJob,
   getCurrentUsageDate,
-  getUserAccountData,
   getUserChatMedia,
   getUserCodeGenerationJob,
-  releaseUserDailyCodeBuild,
-  reserveUserDailyCodeBuild,
 } from "@/lib/postgres";
-import { getVoicePromptManagerPlanKey } from "@/lib/voice-prompt-access";
-import { plans } from "@/lib/plans";
-import { LOCAL_TEST_USER_ID } from "@/lib/local-test-auth";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -20,12 +13,6 @@ export const maxDuration = 300;
 const MAX_PROMPT_LENGTH = 4_000;
 const MAX_SOURCE_CODE_LENGTH = 100_000;
 const MAX_REQUEST_BODY_BYTES = 500_000;
-
-function getNextDailyReset() {
-  const nextReset = new Date();
-  nextReset.setUTCHours(24, 0, 0, 0);
-  return nextReset.toISOString();
-}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -36,7 +23,6 @@ function isUuid(value: string) {
 }
 
 export async function POST(request: Request) {
-  let codeBuildReservation: { userId: string; usageDate: string } | null = null;
   try {
     const identity = await getAuthenticatedUser(request);
     if (!identity) {
@@ -85,84 +71,24 @@ export async function POST(request: Request) {
         { status: 413 },
       );
     }
-    if (!process.env.NVIDIA_API_KEY) {
-      return NextResponse.json({ error: "NVIDIA code generation is not configured on the server." }, { status: 503 });
-    }
-    const codeIntent = await classifyCodeIntent(prompt);
-    if (codeIntent !== "PROJECT_ZIP") {
-      return NextResponse.json(
-        { error: "Choose Build a project and describe the complete project you want packaged." },
-        { status: 400 },
-      );
-    }
-
     const usageDate = getCurrentUsageDate();
-    const storedPlanKey = identity.sub === LOCAL_TEST_USER_ID
-      ? "free"
-      : (await getUserAccountData(identity.sub)).planKey;
-    const planKey = getVoicePromptManagerPlanKey(
-      storedPlanKey,
-      identity.email,
-      identity.email_verified,
-    );
-    const plan = plans[planKey];
-    let usageReserved = false;
-    if (identity.sub !== LOCAL_TEST_USER_ID) {
-      const codeBuildCount = await reserveUserDailyCodeBuild(identity.sub, plan.imageGenerationLimit, usageDate);
-      if (codeBuildCount === null) {
-        const upgradeText = planKey === "free"
-          ? " Upgrade to Pro for 25 project builds per day."
-          : planKey === "pro-monthly" || planKey === "pro-yearly"
-            ? " Business includes 30 project builds per day."
-            : "";
-        return NextResponse.json(
-          {
-            error: `You’ve reached your ${plan.name} plan limit of ${plan.imageGenerationLimit} project builds for today. Please try again tomorrow.${upgradeText}`,
-            code: "DAILY_CODE_BUILD_LIMIT_REACHED",
-            plan: plan.name,
-            codeBuildLimit: plan.imageGenerationLimit,
-            codeBuildCount: plan.imageGenerationLimit,
-            resetsAt: getNextDailyReset(),
-          },
-          { status: 429 },
-        );
-      }
-      usageReserved = true;
-      codeBuildReservation = { userId: identity.sub, usageDate };
-    }
-
     const jobId = await enqueueCodeGenerationJob({
       userId: identity.sub,
       historyId,
       prompt,
       sourceCode,
       usageDate,
-      usageReserved,
+      usageReserved: false,
     });
-    codeBuildReservation = null;
     return NextResponse.json({ jobId, status: "queued" }, {
       status: 202,
       headers: { "Retry-After": "3", "Cache-Control": "no-store" },
     });
   } catch (error) {
     if (request.signal.aborted) {
-      if (codeBuildReservation) {
-        try {
-          await releaseUserDailyCodeBuild(codeBuildReservation.userId, codeBuildReservation.usageDate);
-        } catch (releaseError) {
-          console.error("Could not release cancelled code-build reservation:", releaseError);
-        }
-      }
       return NextResponse.json({ error: "Project generation was cancelled." }, { status: 499 });
     }
     console.error("Could not queue code project generation:", error);
-    if (codeBuildReservation) {
-      try {
-        await releaseUserDailyCodeBuild(codeBuildReservation.userId, codeBuildReservation.usageDate);
-      } catch (releaseError) {
-        console.error("Could not release failed code-build reservation:", releaseError);
-      }
-    }
     return NextResponse.json({ error: "Could not queue project generation. Please try again." }, { status: 500 });
   }
 }
