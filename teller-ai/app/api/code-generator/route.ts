@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/auth0-auth";
+import { startCodeGenerationWorker } from "@/lib/code-generation-worker";
 import {
   enqueueCodeGenerationJob,
   getCurrentUsageDate,
@@ -20,6 +21,19 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isUuid(value: string) {
   return /^[\da-f]{8}-([\da-f]{4}-){3}[\da-f]{12}$/i.test(value);
+}
+
+function startCodeGenerationWorkerOrRespond() {
+  try {
+    startCodeGenerationWorker();
+    return null;
+  } catch (error) {
+    console.error("Could not start code generation in the web process:", error);
+    return NextResponse.json(
+      { error: "Code generation is not configured on this server." },
+      { status: 503 },
+    );
+  }
 }
 
 export async function POST(request: Request) {
@@ -71,6 +85,8 @@ export async function POST(request: Request) {
         { status: 413 },
       );
     }
+    const workerError = startCodeGenerationWorkerOrRespond();
+    if (workerError) return workerError;
     const usageDate = getCurrentUsageDate();
     const jobId = await enqueueCodeGenerationJob({
       userId: identity.sub,
@@ -103,6 +119,8 @@ export async function GET(request: Request) {
     if (!isUuid(jobId)) {
       return NextResponse.json({ error: "The project job ID is invalid." }, { status: 400 });
     }
+    const workerError = startCodeGenerationWorkerOrRespond();
+    if (workerError) return workerError;
     const job = await getUserCodeGenerationJob(identity.sub, jobId);
     if (!job) return NextResponse.json({ error: "Project job not found." }, { status: 404 });
     if (job.status === "queued" || job.status === "running") {

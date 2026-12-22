@@ -1306,11 +1306,32 @@ function NeutronStarLoader() {
   );
 }
 
-function AgentThinkingTasks({ currentTask, isCoding }: { currentTask: number; isCoding: boolean }) {
+type CodeGenerationStatus = "queued" | "running";
+
+function getCodeGenerationStatus(value: unknown): CodeGenerationStatus | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value) || !("status" in value)) {
+    return null;
+  }
+  return value.status === "queued" || value.status === "running" ? value.status : null;
+}
+
+function AgentThinkingTasks({
+  currentTask,
+  isCoding,
+  codeGenerationStatus,
+}: {
+  currentTask: number;
+  isCoding: boolean;
+  codeGenerationStatus?: CodeGenerationStatus;
+}) {
   const tasks = isCoding
     ? ["Analysing", "Planning", "Executing", "Analysed"]
     : ["Analysing", "Analysed"];
-  const task = tasks[Math.min(currentTask, tasks.length - 1)];
+  const task = codeGenerationStatus === "queued"
+    ? "Queued for project build"
+    : codeGenerationStatus === "running"
+      ? "Building in E2B"
+      : tasks[Math.min(currentTask, tasks.length - 1)];
   return (
     <span className="agent-thinking-tasks" aria-live="polite">
       <span key={task} className="agent-thinking-task">
@@ -1468,6 +1489,8 @@ export default function ChatWindow() {
   const isShowingThinkingTasks = loading && !isGeneratingImage;
   const thinkingTaskCount = activeAgent === "code" ? 4 : 2;
   const [thinkingTaskIndex, setThinkingTaskIndex] = useState(0);
+  const [codeGenerationStatusByHistory, setCodeGenerationStatusByHistory] =
+    useState<Record<string, CodeGenerationStatus>>({});
 
   useEffect(() => {
     if (!isGeneratingImage) {
@@ -3265,6 +3288,11 @@ export default function ChatWindow() {
         let response = await sendAuthorizedCodeRequest(sendCodeRequest);
         if (response.status === 202) {
           const queuedResult: unknown = await response.json();
+          const initialStatus = getCodeGenerationStatus(queuedResult) || "queued";
+          setCodeGenerationStatusByHistory((previous) => ({
+            ...previous,
+            [requestHistoryId]: initialStatus,
+          }));
           const jobId =
             typeof queuedResult === "object" &&
             queuedResult !== null &&
@@ -3280,6 +3308,16 @@ export default function ChatWindow() {
             response = await sendAuthorizedCodeRequest(
               (accessToken) => sendCodeStatusRequest(jobId, accessToken),
             );
+            if (response.status === 202) {
+              const statusResult: unknown = await response.json();
+              const status = getCodeGenerationStatus(statusResult);
+              if (status) {
+                setCodeGenerationStatusByHistory((previous) => ({
+                  ...previous,
+                  [requestHistoryId]: status,
+                }));
+              }
+            }
           } while (response.status === 202);
         }
         if (!response.ok) {
@@ -3648,6 +3686,14 @@ export default function ChatWindow() {
       updateHistoryMessages(requestHistoryId, nextMessages, { agent: requestAgent });
     } finally {
       window.clearTimeout(requestWatchdog);
+      if (requestPromptAction === "code") {
+        setCodeGenerationStatusByHistory((previous) => {
+          if (!(requestHistoryId in previous)) return previous;
+          const next = { ...previous };
+          delete next[requestHistoryId];
+          return next;
+        });
+      }
       if (requestControllersRef.current.get(requestHistoryId) === requestController) {
         requestControllersRef.current.delete(requestHistoryId);
       }
@@ -5704,6 +5750,11 @@ export default function ChatWindow() {
                     <AgentThinkingTasks
                       currentTask={thinkingTaskIndex}
                       isCoding={activeAgent === "code"}
+                      codeGenerationStatus={
+                        activeHistoryId
+                          ? codeGenerationStatusByHistory[activeHistoryId]
+                          : undefined
+                      }
                     />
                   </div>
                 )}
