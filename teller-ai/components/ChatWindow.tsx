@@ -5319,7 +5319,7 @@ export default function ChatWindow() {
           data-chat-messages="true"
           className={`min-h-0 ${
             isMainAgentWelcome ? "flex-none overflow-visible" : "flex-1 overflow-y-auto"
-          } p-4 modern-scroll`}
+          } ${isMainAgentWelcome ? "-translate-y-8" : ""} p-4 modern-scroll`}
         >
           <div className={`mx-auto flex min-w-0 max-w-3xl flex-col space-y-4 ${isThinking ? "pb-[70vh]" : ""}`}>
             {messages.map((message, index) => (

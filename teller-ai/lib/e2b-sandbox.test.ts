@@ -3,14 +3,12 @@ import { describe, it } from "node:test";
 import { buildE2BToolchainCommand, getE2BApiKey } from "./e2b-sandbox";
 
 describe("buildE2BToolchainCommand", () => {
-  it("installs and verifies Node.js 22 and zip", () => {
+  it("verifies the runtimes already provided by the E2B base image", () => {
     const command = buildE2BToolchainCommand();
-    assert.match(command, /setup_22\.x/);
-    assert.match(command, /apt-get install -y nodejs/);
-    assert.match(command, /apt-get install -y ca-certificates curl zip/);
     assert.match(command, /node --version/);
     assert.match(command, /npm --version/);
-    assert.match(command, /zip -v/);
+    assert.match(command, /python3 --version/);
+    assert.doesNotMatch(command, /apt-get|curl/);
   });
 });
 

@@ -8,15 +8,7 @@ export type E2BSandboxOptions = {
 };
 
 export function buildE2BToolchainCommand() {
-  return [
-    "apt-get update",
-    "apt-get install -y ca-certificates curl zip",
-    "curl -fsSL https://deb.nodesource.com/setup_22.x | bash -",
-    "apt-get install -y nodejs",
-    "node --version",
-    "npm --version",
-    "zip -v",
-  ].join(" && ");
+  return "node --version && npm --version && python3 --version";
 }
 
 export function getE2BApiKey() {

@@ -103,6 +103,31 @@ export function canAutoPackageProject(
   );
 }
 
+export function buildE2BArchiveCommand(staticProject: boolean) {
+  const excludedDirectories = [
+    "node_modules",
+    ".git",
+    ".next",
+    ...(!staticProject ? ["dist", "build", "coverage", "out"] : []),
+  ];
+  const script = [
+    "import os, zipfile",
+    "root = '/home/user/project'",
+    "archive = '/home/user/generated-project.zip'",
+    `excluded_dirs = set(${JSON.stringify(excludedDirectories)})`,
+    "with zipfile.ZipFile(archive, 'w', compression=zipfile.ZIP_DEFLATED) as bundle:",
+    "    for current, dirs, files in os.walk(root):",
+    "        dirs[:] = [name for name in dirs if name not in excluded_dirs]",
+    "        for name in files:",
+    "            if name == '.env' or name.startswith('.env.') or name == '.npmrc' or name.endswith('.pem'):",
+    "                continue",
+    "            path = os.path.join(current, name)",
+    "            bundle.write(path, os.path.relpath(path, root))",
+  ].join("\n");
+  const encodedScript = Buffer.from(script, "utf8").toString("base64");
+  return `python3 -c "import base64; exec(base64.b64decode('${encodedScript}'))"`;
+}
+
 export async function generateCodeProject(
   prompt: string,
   sourceCode: string | null,
@@ -174,12 +199,9 @@ export async function generateCodeProject(
     let finalMessage = "";
     const createArchive = async (): Promise<{ error: string } | { bytes: Uint8Array }> => {
       const staticProject = isStaticHtmlProject(generatedFilePaths);
-      const excludedBuildDirectories = staticProject
-        ? ""
-        : '"dist/*" "*/dist/*" "build/*" "*/build/*" "coverage/*" "*/coverage/*" "out/*" "*/out/*"';
       const archivePath = "/home/user/generated-project.zip";
       const zipResult = await sandbox.commands.run(
-        `zip -r ${archivePath} . -x "node_modules/*" "*/node_modules/*" ".git/*" "*/.git/*" ".next/*" "*/.next/*" ${excludedBuildDirectories} ".env" ".env.*" ".npmrc" "*.pem"`,
+        buildE2BArchiveCommand(staticProject),
         { cwd: PROJECT_DIRECTORY, timeoutMs: COMMAND_TIMEOUT_MS, signal },
       );
       if (zipResult.exitCode !== 0) {

@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { canAutoPackageProject, isStaticHtmlProject } from "./code-generation-runner";
+import {
+  buildE2BArchiveCommand,
+  canAutoPackageProject,
+  isStaticHtmlProject,
+} from "./code-generation-runner";
+
+function getArchiveScript(command: string) {
+  const encodedScript = command.match(/base64\.b64decode\('([A-Za-z0-9+/=]+)'\)/)?.[1];
+  assert.ok(encodedScript);
+  return Buffer.from(encodedScript, "base64").toString("utf8");
+}
 
 describe("isStaticHtmlProject", () => {
   it("accepts static pages with documentation and deployment assets", () => {
@@ -44,5 +54,21 @@ describe("canAutoPackageProject", () => {
 
   it("does not package when no project files were recorded", () => {
     assert.equal(canAutoPackageProject(new Set(), true, true), false);
+  });
+});
+
+describe("buildE2BArchiveCommand", () => {
+  it("uses Python ZIP support and excludes generated dependencies and secrets", () => {
+    const script = getArchiveScript(buildE2BArchiveCommand(false));
+    assert.match(script, /zipfile\.ZipFile/);
+    assert.match(script, /node_modules/);
+    assert.match(script, /startswith\('\.env\.'\)/);
+    assert.match(script, /name == '\.npmrc'/);
+    assert.match(script, /name\.endswith\('\.pem'\)/);
+  });
+
+  it("keeps build outputs for static projects", () => {
+    const script = getArchiveScript(buildE2BArchiveCommand(true));
+    assert.match(script, /excluded_dirs = set\(\["node_modules",\s*"\.git",\s*"\.next"\]\)/);
   });
 });
