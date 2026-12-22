@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { isStaticHtmlProject } from "./code-generation-runner";
+import { canAutoPackageProject, isStaticHtmlProject } from "./code-generation-runner";
 
 describe("isStaticHtmlProject", () => {
   it("accepts static pages with documentation and deployment assets", () => {
@@ -27,5 +27,22 @@ describe("isStaticHtmlProject", () => {
 
   it("does not mistake projects without a root page for static sites", () => {
     assert.equal(isStaticHtmlProject(new Set(["pages/about.html", "assets/site.css"])), false);
+  });
+});
+
+describe("canAutoPackageProject", () => {
+  it("allows static projects without application checks", () => {
+    assert.equal(canAutoPackageProject(new Set(["index.html", "styles.css"]), false, false), true);
+  });
+
+  it("requires both checks for application projects", () => {
+    const files = new Set(["package.json", "src/main.ts"]);
+    assert.equal(canAutoPackageProject(files, true, false), false);
+    assert.equal(canAutoPackageProject(files, false, true), false);
+    assert.equal(canAutoPackageProject(files, true, true), true);
+  });
+
+  it("does not package when no project files were recorded", () => {
+    assert.equal(canAutoPackageProject(new Set(), true, true), false);
   });
 });

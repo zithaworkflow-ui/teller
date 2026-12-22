@@ -92,6 +92,17 @@ export function isStaticHtmlProject(filePaths: Set<string>) {
     );
 }
 
+export function canAutoPackageProject(
+  filePaths: Set<string>,
+  testsPassed: boolean,
+  buildOrTypecheckPassed: boolean,
+) {
+  return filePaths.size > 0 && (
+    isStaticHtmlProject(filePaths) ||
+    (testsPassed && buildOrTypecheckPassed)
+  );
+}
+
 export async function generateCodeProject(
   prompt: string,
   sourceCode: string | null,
@@ -151,6 +162,25 @@ export async function generateCodeProject(
     let buildOrTypecheckPassed = false;
     const generatedFilePaths = new Set<string>();
     let finalMessage = "";
+    const createArchive = async (): Promise<{ error: string } | { bytes: Uint8Array }> => {
+      const staticProject = isStaticHtmlProject(generatedFilePaths);
+      const excludedBuildDirectories = staticProject
+        ? ""
+        : '"dist/*" "*/dist/*" "build/*" "*/build/*" "coverage/*" "*/coverage/*" "out/*" "*/out/*"';
+      const archivePath = "/home/user/generated-project.zip";
+      const zipResult = await sandbox.commands.run(
+        `zip -r ${archivePath} . -x "node_modules/*" "*/node_modules/*" ".git/*" "*/.git/*" ".next/*" "*/.next/*" ${excludedBuildDirectories} ".env" ".env.*" ".npmrc" "*.pem"`,
+        { cwd: PROJECT_DIRECTORY, timeoutMs: COMMAND_TIMEOUT_MS, signal },
+      );
+      if (zipResult.exitCode !== 0) {
+        return { error: `ZIP packaging failed: ${zipResult.stderr.slice(-2000)}` };
+      }
+      const bytes = await sandbox.files.read(archivePath, { format: "bytes", signal });
+      if (bytes.byteLength > MAX_ARCHIVE_SIZE) {
+        return { error: "The generated ZIP is too large to download. Reduce the project size and package it again." };
+      }
+      return { bytes };
+    };
 
     for (let turn = 0; turn < MAX_TURNS; turn += 1) {
       signal.throwIfAborted();
@@ -233,17 +263,9 @@ export async function generateCodeProject(
           ) {
             result = "Packaging is blocked until npm test and a build or typecheck both pass.";
           } else {
-            const staticProject = isStaticHtmlProject(generatedFilePaths);
-            const excludedBuildDirectories = staticProject
-              ? ""
-              : '"dist/*" "*/dist/*" "build/*" "*/build/*" "coverage/*" "*/coverage/*" "out/*" "*/out/*"';
-            const archivePath = "/home/user/generated-project.zip";
-            const zipResult = await sandbox.commands.run(
-              `zip -r ${archivePath} . -x "node_modules/*" "*/node_modules/*" ".git/*" "*/.git/*" ".next/*" "*/.next/*" ${excludedBuildDirectories} ".env" ".env.*" ".npmrc" "*.pem"`,
-              { cwd: PROJECT_DIRECTORY, timeoutMs: COMMAND_TIMEOUT_MS, signal },
-            );
-            if (zipResult.exitCode !== 0) {
-              result = `ZIP packaging failed: ${zipResult.stderr.slice(-2000)}`;
+            const archive = await createArchive();
+            if ("error" in archive) {
+              result = archive.error;
               messages.push({
                 role: "tool",
                 tool_call_id: toolCall.id,
@@ -251,14 +273,9 @@ export async function generateCodeProject(
               });
               continue;
             }
-            const bytes = await sandbox.files.read(archivePath, { format: "bytes", signal });
-            if (bytes.byteLength > MAX_ARCHIVE_SIZE) {
-              result = "The generated ZIP is too large to download. Reduce the project size and package it again.";
-            } else {
-              archiveBytes = bytes;
-              projectName = safeProjectName;
-              result = "The verified project was packaged successfully.";
-            }
+            archiveBytes = archive.bytes;
+            projectName = safeProjectName;
+            result = "The verified project was packaged successfully.";
           }
         } else {
           result = `Unknown tool "${toolCall.function.name}".`;
@@ -279,8 +296,41 @@ export async function generateCodeProject(
       }
     }
 
+    if (!archiveBytes && canAutoPackageProject(
+      generatedFilePaths,
+      testsPassed,
+      buildOrTypecheckPassed,
+    )) {
+      let safeProjectName: string | null = null;
+      if (generatedFilePaths.has("package.json")) {
+        const packageJson = await sandbox.files.read(`${PROJECT_DIRECTORY}/package.json`, {
+          format: "text",
+          signal,
+        });
+        try {
+          const parsed: unknown = JSON.parse(packageJson);
+          if (isRecord(parsed)) safeProjectName = parseProjectName(parsed.name);
+        } catch {
+          safeProjectName = null;
+        }
+      }
+      safeProjectName ||= parseProjectName(
+        finalMessage.match(/\/home\/user\/([a-zA-Z0-9][a-zA-Z0-9._-]*)/)?.[1],
+      );
+      projectName = safeProjectName || "generated-project";
+
+      const archive = await createArchive();
+      if ("error" in archive) throw new Error(archive.error);
+      archiveBytes = archive.bytes;
+      if (!finalMessage.trim()) {
+        finalMessage = "Your project is ready to download.";
+      } else {
+        finalMessage = `${finalMessage.trim()}\n\nYour project is ready to download as ${projectName}.zip.`;
+      }
+    }
+
     if (!archiveBytes) {
-      throw new Error(finalMessage || "The project was not packaged after verification. Please try the request again.");
+      throw new Error("The project was not packaged after verification. Please try the request again.");
     }
     return { archiveBytes, projectName, message: finalMessage };
   } finally {
