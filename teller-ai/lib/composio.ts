@@ -83,21 +83,12 @@ export type PowerPointPendingAction = {
   persistFileHistory: boolean;
 };
 
-export type CustomMcpPendingAction = {
-  provider: "custom_mcp";
-  toolId: string;
-  toolName: string;
-  arguments: JsonRecord;
-  historyId: string;
-};
-
 export type PendingAppAction =
   | ComposioPendingAction
   | DocumenteroPendingAction
   | OfficeWordPendingAction
   | ExcelPendingAction
-  | PowerPointPendingAction
-  | CustomMcpPendingAction;
+  | PowerPointPendingAction;
 
 export class ComposioError extends Error {
   status: number;

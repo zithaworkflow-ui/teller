@@ -6,6 +6,7 @@ import {
   heartbeatCodeGenerationJob,
 } from "../lib/postgres";
 import { generateCodeProject } from "../lib/code-generation-runner";
+import { getE2BApiKey } from "../lib/e2b-sandbox";
 
 const workerId = randomUUID();
 const POLL_INTERVAL_MS = 3_000;
@@ -76,7 +77,7 @@ async function runJob() {
 
 async function main() {
   if (!process.env.NVIDIA_API_KEY) throw new Error("NVIDIA_API_KEY is not configured for the code-generation worker.");
-  if (!process.env.E2B_API_KEY) throw new Error("E2B_API_KEY is not configured for the code-generation worker.");
+  getE2BApiKey();
   console.info(`Code-generation worker ${workerId} started.`);
   while (!stopping) {
     try {

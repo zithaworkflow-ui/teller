@@ -1,0 +1,26 @@
+import { E2B } from "e2b";
+
+export type E2BSandboxOptions = {
+  allowInternetAccess?: boolean;
+  timeoutMs?: number;
+  metadata?: Record<string, string>;
+  signal?: AbortSignal;
+};
+
+export function getE2BApiKey() {
+  const apiKey = process.env.E2B_API_KEY?.trim();
+  if (!apiKey) {
+    throw new Error("E2B is not configured. Set E2B_API_KEY on the server.");
+  }
+  return apiKey;
+}
+
+export function createE2BSandbox(options: E2BSandboxOptions = {}) {
+  const { Sandbox } = new E2B({ apiKey: getE2BApiKey() });
+  return Sandbox.create(options);
+}
+
+export function connectE2BSandbox(sandboxId: string) {
+  const { Sandbox } = new E2B({ apiKey: getE2BApiKey() });
+  return Sandbox.connect(sandboxId);
+}

@@ -1,7 +1,7 @@
 import OpenAI from "openai";
-import { Sandbox } from "@e2b/code-interpreter";
 import { codeGenerationTools } from "@/lib/code-generation-tools";
 import { formatCodingSkills, selectCodingSkills } from "@/lib/coding-skills";
+import { createE2BSandbox } from "@/lib/e2b-sandbox";
 import { getNvidiaChatConfig } from "@/lib/nvidia-ai";
 
 const PROJECT_DIRECTORY = "/home/user/project";
@@ -105,7 +105,10 @@ export async function generateCodeProject(
     timeout: 240_000,
     maxRetries: 1,
   });
-  const sandbox = await Sandbox.create();
+  const sandbox = await createE2BSandbox({
+    timeoutMs: 60 * 60 * 1000,
+    signal,
+  });
 
   try {
     await sandbox.commands.run(`mkdir -p ${PROJECT_DIRECTORY}`, {

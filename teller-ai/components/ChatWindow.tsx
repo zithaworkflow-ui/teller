@@ -200,9 +200,7 @@ type PendingAppAction = {
     | "excel.create_workbook"
     | "excel.edit_workbook"
     | "powerpoint.create_presentation"
-    | "powerpoint.edit_presentation"
-    | "custom_mcp.execute";
-  provider?: "custom_mcp";
+    | "powerpoint.edit_presentation";
   actions: Array<{
     toolSlug: string;
     description: string;
@@ -229,114 +227,6 @@ type IntegrationToolkit = {
   accountId?: string | null;
   autoInstalled?: boolean;
   requiresLogin?: boolean;
-};
-
-type UserCustomMcpTool = {
-  id: string;
-  name: string;
-  description: string;
-  createdAt: string;
-};
-
-type CustomMcpPreset = "custom" | "list_files" | "read_file" | "write_file" | "run_check";
-
-const CUSTOM_MCP_PRESETS: Record<Exclude<CustomMcpPreset, "custom">, {
-  name: string;
-  description: string;
-  inputSchema: Record<string, unknown>;
-  handlerCode: string;
-}> = {
-  list_files: {
-    name: "list_workspace_files",
-    description: "List files and folders inside the current project workspace.",
-    inputSchema: {
-      type: "object",
-      properties: { path: { type: "string", description: "Workspace-relative folder path; defaults to the project root.", maxLength: 256 } },
-      additionalProperties: false,
-    },
-    handlerCode: [
-      'const fs = await import("node:fs/promises");',
-      'const path = await import("node:path");',
-      "const root = path.resolve(workspaceDir);",
-      'const target = path.resolve(root, args.path || ".");',
-      'if (target !== root && !target.startsWith(root + path.sep)) throw new Error("Path must stay inside the project workspace.");',
-      'const actual = await fs.realpath(target);',
-      'if (actual !== root && !actual.startsWith(root + path.sep)) throw new Error("Path must stay inside the project workspace.");',
-      'const entries = await fs.readdir(actual, { withFileTypes: true });',
-      "return entries.slice(0, 200).map((entry) => ({ name: entry.name, type: entry.isDirectory() ? \"directory\" : \"file\" }));",
-    ].join("\n"),
-  },
-  read_file: {
-    name: "read_workspace_file",
-    description: "Read a text file from inside the current project workspace.",
-    inputSchema: {
-      type: "object",
-      properties: { path: { type: "string", description: "Workspace-relative file path.", minLength: 1, maxLength: 256 } },
-      required: ["path"],
-      additionalProperties: false,
-    },
-    handlerCode: [
-      'const fs = await import("node:fs/promises");',
-      'const path = await import("node:path");',
-      "const root = path.resolve(workspaceDir);",
-      "const target = path.resolve(root, args.path);",
-      'if (target === root || !target.startsWith(root + path.sep)) throw new Error("Path must stay inside the project workspace.");',
-      "const actual = await fs.realpath(target);",
-      'if (!actual.startsWith(root + path.sep)) throw new Error("Path must stay inside the project workspace.");',
-      "const info = await fs.stat(actual);",
-      'if (!info.isFile() || info.size > 20000) throw new Error("File must be a text file under 20,000 bytes.");',
-      'return { path: args.path, content: await fs.readFile(actual, "utf8") };',
-    ].join("\n"),
-  },
-  write_file: {
-    name: "write_workspace_file",
-    description: "Create or replace a text file inside the current project workspace.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        path: { type: "string", description: "Workspace-relative file path.", minLength: 1, maxLength: 256 },
-        content: { type: "string", description: "Text to write to the file.", maxLength: 18000 },
-      },
-      required: ["path", "content"],
-      additionalProperties: false,
-    },
-    handlerCode: [
-      'const fs = await import("node:fs/promises");',
-      'const path = await import("node:path");',
-      "const root = path.resolve(workspaceDir);",
-      "const target = path.resolve(root, args.path);",
-      'if (target === root || !target.startsWith(root + path.sep)) throw new Error("Path must stay inside the project workspace.");',
-      "const parent = path.dirname(target);",
-      'await fs.mkdir(parent, { recursive: true });',
-      "const actualParent = await fs.realpath(parent);",
-      'if (actualParent !== root && !actualParent.startsWith(root + path.sep)) throw new Error("Path must stay inside the project workspace.");',
-      "const actualTarget = path.join(actualParent, path.basename(target));",
-      'try { if ((await fs.lstat(actualTarget)).isSymbolicLink()) throw new Error("Writing through workspace symlinks is not allowed."); } catch (error) { if (error.code !== "ENOENT") throw error; }',
-      'await fs.writeFile(actualTarget, args.content, "utf8");',
-      "return { path: args.path, bytesWritten: Buffer.byteLength(args.content, \"utf8\") };",
-    ].join("\n"),
-  },
-  run_check: {
-    name: "run_project_check",
-    description: "Run an npm test, build, or lint script from the current project workspace.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        check: { type: "string", enum: ["test", "build", "lint"] },
-      },
-      required: ["check"],
-      additionalProperties: false,
-    },
-    handlerCode: [
-      'const { execFile } = await import("node:child_process");',
-      'const { promisify } = await import("node:util");',
-      "const run = promisify(execFile);",
-      'const scripts = { test: ["test"], build: ["run", "build"], lint: ["run", "lint"] };',
-      'if (!Object.hasOwn(scripts, args.check)) throw new Error("Only test, build, and lint checks are allowed.");',
-      'const { stdout, stderr } = await run("npm", scripts[args.check], { cwd: workspaceDir, timeout: 12000, maxBuffer: 64000 });',
-      "return { check: args.check, stdout: stdout.slice(0, 12000), stderr: stderr.slice(0, 12000) };",
-    ].join("\n"),
-  },
 };
 
 const INTEGRATION_CATEGORIES = [
@@ -1127,8 +1017,7 @@ function isPendingAppAction(value: unknown): value is PendingAppAction {
       action.type === "excel.create_workbook" ||
       action.type === "excel.edit_workbook" ||
       action.type === "powerpoint.create_presentation" ||
-      action.type === "powerpoint.edit_presentation" ||
-      (action.type === "custom_mcp.execute" && action.provider === "custom_mcp")
+      action.type === "powerpoint.edit_presentation"
     ) &&
     Array.isArray(action.actions) &&
     action.actions.length > 0 &&
@@ -1625,19 +1514,6 @@ export default function ChatWindow() {
   const [integrationCategory, setIntegrationCategory] = useState<IntegrationCategory | "All">("All");
   const [connectingToolkit, setConnectingToolkit] = useState<string | null>(null);
   const [integrationRefreshKey, setIntegrationRefreshKey] = useState(0);
-  const [customMcpTools, setCustomMcpTools] = useState<UserCustomMcpTool[]>([]);
-  const [isLoadingCustomMcpTools, setIsLoadingCustomMcpTools] = useState(false);
-  const [isSavingCustomMcpTool, setIsSavingCustomMcpTool] = useState(false);
-  const [isAddingCustomMcpTool, setIsAddingCustomMcpTool] = useState(false);
-  const [customMcpPreset, setCustomMcpPreset] = useState<CustomMcpPreset>("custom");
-  const [customMcpToolName, setCustomMcpToolName] = useState("");
-  const [customMcpToolDescription, setCustomMcpToolDescription] = useState("");
-  const [customMcpToolSchema, setCustomMcpToolSchema] = useState(
-    '{\n  "type": "object",\n  "properties": {},\n  "additionalProperties": false\n}',
-  );
-  const [customMcpToolCode, setCustomMcpToolCode] = useState(
-    'return { message: "Hello from the E2B workspace" };',
-  );
   const [generatedImages, setGeneratedImages] = useState<GeneratedImage[]>([]);
   const [isGeneratedImagesLoading, setIsGeneratedImagesLoading] = useState(false);
   const [generatedImagesHasMore, setGeneratedImagesHasMore] = useState(false);
@@ -2234,32 +2110,6 @@ export default function ChatWindow() {
     };
   }, [getAccessTokenSilently, integrationRefreshKey, isAuthenticated, isAuthLoading, isToolsOpen]);
 
-  useEffect(() => {
-    if (!isToolsOpen || isAuthLoading || !isAuthenticated) return;
-    let cancelled = false;
-    void (async () => {
-      try {
-        const token = await getAccessTokenSilently();
-        const response = await fetch("/api/custom-mcp/tools", {
-          headers: { Authorization: `Bearer ${token}` },
-          cache: "no-store",
-          signal: AbortSignal.timeout(30_000),
-        });
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error || "Could not load custom MCP tools.");
-        if (!Array.isArray(data.tools)) throw new Error("The custom MCP tool response was invalid.");
-        if (!cancelled) setCustomMcpTools(data.tools as UserCustomMcpTool[]);
-      } catch (error) {
-        if (!cancelled) setIntegrationError(getErrorMessage(error));
-      } finally {
-        if (!cancelled) setIsLoadingCustomMcpTools(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [getAccessTokenSilently, integrationRefreshKey, isAuthenticated, isAuthLoading, isToolsOpen]);
-
   function switchMode(mode: AgentMode) {
     if (isIncognito) return;
     setIsModeMenuOpen(false);
@@ -2782,27 +2632,8 @@ export default function ChatWindow() {
 
   function openTools() {
     setIsToolsOpen(true);
-    setIsLoadingCustomMcpTools(true);
     setIsImageHistoryOpen(false);
     setIsSidebarOpen(false);
-  }
-
-  function selectCustomMcpPreset(preset: CustomMcpPreset) {
-    setCustomMcpPreset(preset);
-    if (preset === "custom") {
-      setCustomMcpToolName("");
-      setCustomMcpToolDescription("");
-      setCustomMcpToolSchema(
-        '{\n  "type": "object",\n  "properties": {},\n  "additionalProperties": false\n}',
-      );
-      setCustomMcpToolCode('return { message: "Hello from the E2B workspace" };');
-      return;
-    }
-    const selected = CUSTOM_MCP_PRESETS[preset];
-    setCustomMcpToolName(selected.name);
-    setCustomMcpToolDescription(selected.description);
-    setCustomMcpToolSchema(JSON.stringify(selected.inputSchema, null, 2));
-    setCustomMcpToolCode(selected.handlerCode);
   }
 
   function uninstallAutoInstalledToolkit(toolkit: IntegrationToolkit) {
@@ -2842,62 +2673,6 @@ export default function ChatWindow() {
     } catch (error) {
       setIntegrationError(getErrorMessage(error));
       setConnectingToolkit(null);
-    }
-  }
-
-  async function saveCustomMcpTool() {
-    let inputSchema: unknown;
-    try {
-      inputSchema = JSON.parse(customMcpToolSchema);
-    } catch {
-      setIntegrationError("The MCP input schema must be valid JSON.");
-      return;
-    }
-    setIsSavingCustomMcpTool(true);
-    setIntegrationError("");
-    try {
-      const token = await getAccessTokenSilently();
-      const response = await fetch("/api/custom-mcp/tools", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          name: customMcpToolName,
-          description: customMcpToolDescription,
-          inputSchema,
-          handlerCode: customMcpToolCode,
-        }),
-      });
-      const data = await response.json();
-      if (!response.ok || !data.tool) {
-        throw new Error(data.error || "Could not add the custom MCP tool.");
-      }
-      setCustomMcpTools((current) => [...current, data.tool as UserCustomMcpTool]);
-      selectCustomMcpPreset("custom");
-      setIsAddingCustomMcpTool(false);
-    } catch (error) {
-      setIntegrationError(getErrorMessage(error));
-    } finally {
-      setIsSavingCustomMcpTool(false);
-    }
-  }
-
-  async function removeCustomMcpTool(tool: UserCustomMcpTool) {
-    if (!window.confirm(`Remove the custom MCP tool "${tool.name}"?`)) return;
-    setIntegrationError("");
-    try {
-      const token = await getAccessTokenSilently();
-      const response = await fetch(`/api/custom-mcp/tools/${encodeURIComponent(tool.id)}`, {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Could not remove the custom MCP tool.");
-      setCustomMcpTools((current) => current.filter((entry) => entry.id !== tool.id));
-    } catch (error) {
-      setIntegrationError(getErrorMessage(error));
     }
   }
 
@@ -3923,19 +3698,14 @@ export default function ChatWindow() {
     setConfirmingActionId(action.id);
     try {
       const token = await getAccessTokenSilently();
-      const response = await fetch(
-        action.type === "custom_mcp.execute"
-          ? "/api/custom-mcp/confirm"
-          : "/api/composio/confirm",
-        {
+      const response = await fetch("/api/composio/confirm", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({ actionId: action.id }),
-        },
-      );
+      });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not complete the confirmed actions.");
       let documentFiles: ChatDocumentFile[] = [];
@@ -5026,148 +4796,6 @@ export default function ChatWindow() {
                 </div>
               ) : (
                 <>
-                  <section className="mb-8 w-full max-w-4xl rounded-2xl border border-neutral-800 bg-neutral-900/50 p-3 sm:p-4" aria-labelledby="custom-mcp-heading">
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div className="flex items-start gap-3">
-                        <Code2 size={20} className="mt-0.5 shrink-0 text-neutral-300" aria-hidden="true" />
-                        <div>
-                          <h2 id="custom-mcp-heading" className="font-semibold text-white">Custom MCP tools</h2>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setIsAddingCustomMcpTool((open) => !open)}
-                        disabled={customMcpTools.length >= 10}
-                        className="shrink-0 rounded-lg border border-neutral-700 px-3 py-1.5 text-sm font-medium text-neutral-200 transition hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        {isAddingCustomMcpTool ? "Close form" : "Add MCP tool"}
-                      </button>
-                    </div>
-
-                    {isAddingCustomMcpTool && (
-                      <div className="mt-3 grid gap-2.5 border-t border-neutral-800 pt-3">
-                        <div className="grid gap-2.5 sm:grid-cols-3">
-                          <label className="grid gap-1 text-xs text-neutral-300">
-                            Tool type
-                            <select
-                              value={customMcpPreset}
-                              onChange={(event) => {
-                                const value = event.target.value;
-                                if (
-                                  value === "custom" ||
-                                  value === "list_files" ||
-                                  value === "read_file" ||
-                                  value === "write_file" ||
-                                  value === "run_check"
-                                ) selectCustomMcpPreset(value);
-                              }}
-                              className="h-9 rounded-lg border border-neutral-700 bg-neutral-950 px-3 text-sm text-white focus:border-neutral-500 focus:outline-none"
-                            >
-                              <option value="custom">Custom handler</option>
-                              <option value="list_files">List workspace files</option>
-                              <option value="read_file">Read a workspace file</option>
-                              <option value="write_file">Write a workspace file</option>
-                              <option value="run_check">Run a project check</option>
-                            </select>
-                          </label>
-                          <label className="grid gap-1 text-xs text-neutral-300">
-                            Tool name
-                            <input
-                              value={customMcpToolName}
-                              onChange={(event) => setCustomMcpToolName(event.target.value)}
-                              maxLength={48}
-                              placeholder="inspect_project"
-                              className="h-9 rounded-lg border border-neutral-700 bg-neutral-950 px-3 text-sm text-white placeholder:text-neutral-600 focus:border-neutral-500 focus:outline-none"
-                            />
-                          </label>
-                          <label className="grid gap-1 text-xs text-neutral-300">
-                            Description
-                            <input
-                              value={customMcpToolDescription}
-                              onChange={(event) => setCustomMcpToolDescription(event.target.value)}
-                              maxLength={500}
-                              placeholder="Describe when Teller should use this tool."
-                              className="h-9 rounded-lg border border-neutral-700 bg-neutral-950 px-3 text-sm text-white placeholder:text-neutral-600 focus:border-neutral-500 focus:outline-none"
-                            />
-                          </label>
-                        </div>
-                        <div className="grid gap-2.5 lg:grid-cols-2">
-                          <label className="grid gap-1 text-xs text-neutral-300">
-                            Input schema (JSON)
-                            <textarea
-                              value={customMcpToolSchema}
-                              onChange={(event) => setCustomMcpToolSchema(event.target.value)}
-                              rows={4}
-                              spellCheck={false}
-                              className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 font-mono text-xs leading-5 text-neutral-100 focus:border-neutral-500 focus:outline-none"
-                            />
-                          </label>
-                          {customMcpPreset === "custom" ? (
-                            <label className="grid gap-1 text-xs text-neutral-300">
-                              JavaScript handler body
-                              <textarea
-                                value={customMcpToolCode}
-                                onChange={(event) => setCustomMcpToolCode(event.target.value)}
-                                rows={4}
-                                maxLength={16_000}
-                                spellCheck={false}
-                                className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 font-mono text-xs leading-5 text-neutral-100 focus:border-neutral-500 focus:outline-none"
-                              />
-                            </label>
-                          ) : (
-                            <div className="grid min-h-[112px] content-center rounded-lg border border-neutral-800 bg-neutral-950 px-3 py-2 text-xs text-neutral-500">
-                              Workspace-only handler included.
-                            </div>
-                          )}
-                        </div>
-                        <div className="flex flex-wrap justify-end gap-2">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              selectCustomMcpPreset("custom");
-                              setIsAddingCustomMcpTool(false);
-                            }}
-                            className="rounded-lg border border-neutral-700 px-3 py-2 text-sm text-neutral-300 hover:bg-neutral-800"
-                          >
-                            Cancel
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void saveCustomMcpTool()}
-                            disabled={isSavingCustomMcpTool}
-                            className="rounded-lg bg-white px-4 py-2 text-sm font-semibold text-neutral-950 transition hover:bg-neutral-200 disabled:cursor-not-allowed disabled:opacity-50"
-                          >
-                            {isSavingCustomMcpTool ? "Saving..." : "Save MCP tool"}
-                          </button>
-                        </div>
-                      </div>
-                    )}
-
-                    <div className="mt-4 space-y-2">
-                      {isLoadingCustomMcpTools && (
-                        <p className="text-sm text-neutral-500" role="status">Loading custom MCP tools...</p>
-                      )}
-                      {!isLoadingCustomMcpTools && customMcpTools.length === 0 && (
-                        <p className="text-sm text-neutral-500">No custom MCP tools added yet.</p>
-                      )}
-                      {customMcpTools.map((tool) => (
-                        <article key={tool.id} className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-neutral-800 bg-neutral-950/70 p-3">
-                          <div className="min-w-0">
-                            <h3 className="font-mono text-sm font-semibold text-white">{tool.name}</h3>
-                            <p className="mt-1 text-sm text-neutral-400">{tool.description}</p>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => void removeCustomMcpTool(tool)}
-                            className="rounded-lg border border-neutral-700 px-3 py-1.5 text-xs text-neutral-300 transition hover:border-rose-800 hover:text-rose-300"
-                          >
-                            Remove
-                          </button>
-                        </article>
-                      ))}
-                    </div>
-                  </section>
-
                   <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
                     <label className="relative min-w-56 flex-1">
                       <Search size={16} aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-500" />
@@ -5954,8 +5582,6 @@ export default function ChatWindow() {
                         message.pendingAction.type === "powerpoint.create_presentation" ||
                         message.pendingAction.type === "powerpoint.edit_presentation"
                           ? "Generate this document?"
-                          : message.pendingAction.type === "custom_mcp.execute"
-                            ? "Run this custom MCP tool?"
                           : "Run these connected-app actions?"}
                       </p>
                       <ul className="mt-2 space-y-3 text-neutral-300">
