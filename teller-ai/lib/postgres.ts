@@ -3,6 +3,9 @@ import { MAX_USER_MEMORIES, MAX_USER_MEMORY_CHARS } from "@/lib/user-memory";
 import type { PendingAppAction } from "@/lib/composio";
 import type { CodeProjectVerification } from "@/lib/code-generation-types";
 
+const MAX_ACTIVE_CODE_GENERATION_JOBS_PER_USER = 4;
+const MAX_ACTIVE_CODE_GENERATION_JOBS_PER_HISTORY = 8;
+
 type UserChatData = {
   history: unknown[];
   usageMonth: string;
@@ -234,6 +237,16 @@ async function ensureSchema() {
       await getPool().query(`
         CREATE INDEX IF NOT EXISTS teller_code_generation_jobs_queue_idx
         ON teller_code_generation_jobs (status, created_at)
+      `);
+      await getPool().query(`
+        CREATE INDEX IF NOT EXISTS teller_code_generation_jobs_active_user_idx
+        ON teller_code_generation_jobs (user_id, updated_at)
+        WHERE status = 'running'
+      `);
+      await getPool().query(`
+        CREATE INDEX IF NOT EXISTS teller_code_generation_jobs_active_history_idx
+        ON teller_code_generation_jobs (user_id, history_id, updated_at)
+        WHERE status = 'running'
       `);
       await getPool().query(`
         CREATE TABLE IF NOT EXISTS teller_user_profile_pictures (
@@ -961,6 +974,7 @@ export async function claimCodeGenerationJob(workerId: string): Promise<CodeGene
   const client = await getPool().connect();
   try {
     await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('teller_code_generation_jobs_claim'))");
     const result = await client.query<{
       id: string;
       user_id: string;
@@ -971,14 +985,36 @@ export async function claimCodeGenerationJob(workerId: string): Promise<CodeGene
       usage_reserved: boolean;
     }>(
       `
-        SELECT id, user_id, history_id, prompt, source_code, usage_date, usage_reserved
-        FROM teller_code_generation_jobs
-        WHERE status = 'queued'
-          OR (status = 'running' AND updated_at < NOW() - INTERVAL '3 minutes')
-        ORDER BY created_at
+        SELECT candidate.id, candidate.user_id, candidate.history_id, candidate.prompt,
+               candidate.source_code, candidate.usage_date, candidate.usage_reserved
+        FROM teller_code_generation_jobs AS candidate
+        WHERE (
+            candidate.status = 'queued'
+            OR (candidate.status = 'running' AND candidate.updated_at < NOW() - INTERVAL '3 minutes')
+          )
+          AND (
+            SELECT COUNT(*)
+            FROM teller_code_generation_jobs AS active
+            WHERE active.user_id = candidate.user_id
+              AND active.status = 'running'
+              AND active.updated_at >= NOW() - INTERVAL '3 minutes'
+          ) < $1
+          AND (
+            SELECT COUNT(*)
+            FROM teller_code_generation_jobs AS active
+            WHERE active.user_id = candidate.user_id
+              AND active.history_id = candidate.history_id
+              AND active.status = 'running'
+              AND active.updated_at >= NOW() - INTERVAL '3 minutes'
+          ) < $2
+        ORDER BY candidate.created_at
         LIMIT 1
-        FOR UPDATE SKIP LOCKED
+        FOR UPDATE OF candidate SKIP LOCKED
       `,
+      [
+        MAX_ACTIVE_CODE_GENERATION_JOBS_PER_USER,
+        MAX_ACTIVE_CODE_GENERATION_JOBS_PER_HISTORY,
+      ],
     );
     const row = result.rows[0];
     if (!row) {

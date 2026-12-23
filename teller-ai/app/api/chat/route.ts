@@ -112,6 +112,8 @@ const QUESTION_START =
 const MAX_TOOL_CALLS_PER_REQUEST = 12;
 const MAX_TOOL_TURNS_PER_REQUEST = 8;
 const GOOGLE_MAPS_EMBED_TOOL_SLUG = "GOOGLE_MAPS_MAPS_EMBED_API";
+const POWERPOINT_REQUEST_PATTERN =
+  /\b(?:power\s*points?|presentations?|slides?|slide\s+decks?|pptx?|pptm|ppsx?|ppsm|potx?|potm)\b/i;
 const COMPOSIO_META_TOOL_SLUGS = [
   "COMPOSIO_SEARCH_TOOLS",
   "COMPOSIO_GET_TOOL_SCHEMAS",
@@ -765,6 +767,7 @@ async function runParallelResearch(
   persistGeneratedFiles: boolean,
   codeAgentAnomalyReport: Pick<AnomalyEvent, "id" | "title" | "findings"> | null = null,
   codeGenerationMode = false,
+  attachedDocumentImage: OfficeWordImage | null = null,
 ) {
   const isMapsAgent = agentMode === "maps";
   const isSpecialtyAgent = agentMode !== "teller";
@@ -796,7 +799,7 @@ async function runParallelResearch(
     [latestUserContent, previousAssistantContext || ""].join("\n"),
   );
   const requestsResearchedImages = requestsResearchedImagesInDocument(latestUserContent);
-  const isPowerPointRequest = /\b(?:power\s*points?|presentations?|slides?|slide\s+decks?|pptx?|pptm|ppsx?|ppsm|potx?|potm)\b/i.test(
+  const isPowerPointRequest = POWERPOINT_REQUEST_PATTERN.test(
     [latestUserContent, previousAssistantContext || ""].join("\n"),
   );
   const isSpreadsheetRequest = /\b(?:excel|spreadsheet|workbook|worksheet|xlsx)\b/i.test(
@@ -820,15 +823,15 @@ async function runParallelResearch(
         signal,
       )
     : null;
-  const officeWordImages: OfficeWordImage[] = [];
-  if (officeWordRequested && requestsImagesInDocument(latestUserContent)) {
+  const documentImages: OfficeWordImage[] = attachedDocumentImage ? [attachedDocumentImage] : [];
+  if ((officeWordRequested || powerpointMcpRequested) && requestsImagesInDocument(latestUserContent)) {
     const inlineImageUrl = typeof latestUserMessage?.imageUrl === "string"
       ? latestUserMessage.imageUrl
       : null;
-    if (inlineImageUrl) {
+    if (inlineImageUrl && documentImages.length === 0) {
       const image = parseImageDataUrl(inlineImageUrl);
       if (!image) throw new OfficeWordError("Attach a supported image under 3 MB to include it in the document.");
-      officeWordImages.push({
+      documentImages.push({
         data: image.bytes,
         contentType: image.mediaType,
         ...(typeof latestUserMessage?.documentImageDescription === "string"
@@ -843,7 +846,7 @@ async function runParallelResearch(
         ? latestUserMessage.imageStoragePath
         : "";
     const storedImageId = storedImagePath.match(/^postgres:([0-9a-f-]{36})$/i)?.[1];
-    if (storedImageId && !officeWordImages.length) {
+    if (storedImageId && documentImages.length === 0) {
       if (!userId) throw new OfficeWordError("Sign in to include a saved generated image in the document.");
       const image = await getUserChatImage(userId, storedImageId);
       if (
@@ -853,7 +856,7 @@ async function runParallelResearch(
       ) {
         throw new OfficeWordError("The generated image could not be loaded for the document.");
       }
-      officeWordImages.push({
+      documentImages.push({
         data: image.mediaData,
         contentType: image.contentType,
         ...(typeof latestUserMessage?.documentImageDescription === "string"
@@ -861,7 +864,7 @@ async function runParallelResearch(
           : {}),
       });
     }
-    if (officeWordImages.length === 0 && !requestsResearchedImages) {
+    if (documentImages.length === 0 && !requestsResearchedImages) {
       const message = "No image is available to embed. Attach an image or ask for an original illustration to be generated.";
       throw new OfficeWordError(message, message);
     }
@@ -1239,7 +1242,7 @@ async function runParallelResearch(
               slides: {
                 type: "array",
                 minItems: 1,
-                maxItems: 30,
+                maxItems: 30 - documentImages.length,
                 items: {
                   type: "object",
                   properties: {
@@ -1492,8 +1495,8 @@ async function runParallelResearch(
                     : "Treat the user's natural-language request as the document content. Never ask the user to provide tool schemas, blocks, or schema-shaped content. For a generic template, create a complete usable draft with relevant sections and bracketed placeholders for missing specifics. Never ask for a filename. For Documentero, choose a concise descriptive filename from the request and put it in the required fileName argument without an extension or path; the app applies the correct extension and safe filename. The app removes fileName before calling Documentero and returns the generated file as a download card after confirmation. Do not set embed or include external download links. For Composio, generate a descriptive filename and pass it only if the discovered schema supports it.",
                 ].join(" ")
               : "",
-            officeWordImages.length > 0
-              ? `The app will embed ${officeWordImages.length} image${officeWordImages.length === 1 ? "" : "s"} provided for this document after the title and add a caption. Use the image context in the document body. Do not claim that Word documents cannot contain images or ask the user to insert the image manually.`
+            documentImages.length > 0
+              ? `The app will embed ${documentImages.length} provided image${documentImages.length === 1 ? "" : "s"} in the ${powerpointMcpRequested ? "PowerPoint presentation on separate slides" : "Word document after the title"}, with captions when available. Do not invent image details that the user has not described or ask the user to insert the image manually.`
               : "",
             requestsResearchedImages
               ? "The user requests researched web images in the Word document. Use image_search to find relevant image results before creating the document; the app will download and embed up to three results with captions. Do not put Markdown image syntax, placeholder filenames, or external image links in the document body."
@@ -1782,7 +1785,7 @@ async function runParallelResearch(
         if (outputFormats.length !== formats.length) {
           throw new OfficeWordError("Choose DOCX, PDF, or both as the output format.");
         }
-        if (requestsImagesInDocument(latestUserContent) && officeWordImages.length === 0) {
+        if (requestsImagesInDocument(latestUserContent) && documentImages.length === 0) {
           throw new OfficeWordError(
             requestsResearchedImages
               ? "No researched image was retrieved for the document. Please try again with a more specific image subject."
@@ -1803,9 +1806,9 @@ async function runParallelResearch(
             ? "edit_document"
             : "create_document",
           arguments: arguments_,
-          ...(officeWordImages.length
+          ...(documentImages.length
             ? {
-                images: officeWordImages.map((image) => ({
+                images: documentImages.map((image) => ({
                   contentType: image.contentType,
                   dataBase64: image.data.toString("base64"),
                   ...(image.caption ? { caption: image.caption } : {}),
@@ -1847,7 +1850,7 @@ async function runParallelResearch(
           title.length > 160 ||
           !Array.isArray(slides) ||
           slides.length < 1 ||
-          slides.length > 30 ||
+          slides.length > 30 - documentImages.length ||
           slides.some((slide) => (
             !isRecord(slide) ||
             typeof slide.title !== "string" ||
@@ -1882,6 +1885,15 @@ async function runParallelResearch(
           provider: "powerpoint",
           toolName: isEdit ? "edit_presentation" : "create_presentation",
           arguments: arguments_,
+          ...(documentImages.length
+            ? {
+                images: documentImages.map((image) => ({
+                  contentType: image.contentType,
+                  dataBase64: image.data.toString("base64"),
+                  ...(image.caption ? { caption: image.caption } : {}),
+                })),
+              }
+            : {}),
           historyId,
           persistFileHistory: persistGeneratedFiles,
         };
@@ -2181,7 +2193,7 @@ async function runParallelResearch(
         imageSearchResults.push(...searchedImages);
         if (officeWordRequested && requestsResearchedImages) {
           for (const image of searchedImages) {
-            if (officeWordImages.length >= 3) break;
+            if (documentImages.length >= 3) break;
             let imageData: Buffer;
             if (image.mediaId && userId) {
               const cachedImage = await getUserChatMedia(userId, image.mediaId);
@@ -2197,7 +2209,7 @@ async function runParallelResearch(
             } else {
               imageData = await downloadAndNormalizeSearchedImage(image.imageUrl, signal);
             }
-            officeWordImages.push({
+            documentImages.push({
               data: imageData,
               contentType: "image/jpeg",
               caption: image.title.slice(0, 300),
@@ -2279,6 +2291,7 @@ function createResearchResponse(
   persistGeneratedFiles: boolean,
   codeAgentAnomalyReport: Pick<AnomalyEvent, "id" | "title" | "findings"> | null = null,
   codeGenerationMode = false,
+  attachedDocumentImage: OfficeWordImage | null = null,
 ) {
   const encoder = new TextEncoder();
   let clientDisconnected = false;
@@ -2309,6 +2322,7 @@ function createResearchResponse(
           persistGeneratedFiles,
           codeAgentAnomalyReport,
           codeGenerationMode,
+          attachedDocumentImage,
         );
         if (result.pendingAction) {
           const usageCount = userId && userId !== LOCAL_TEST_USER_ID
@@ -2696,10 +2710,16 @@ export async function POST(req: Request) {
     } else if (
       inferDocumentIntent(latestContent) &&
       requestsImagesInDocument(latestContent) &&
-      (!isOfficeWordConfigured() || excelMcpRequested)
+      (POWERPOINT_REQUEST_PATTERN.test(latestContent)
+        ? !isPowerPointMcpConfigured()
+        : !isOfficeWordConfigured() || excelMcpRequested)
     ) {
       return NextResponse.json(
-        { error: "Image-embedded documents require the Office Word MCP integration to be configured and selected." },
+        {
+          error: POWERPOINT_REQUEST_PATTERN.test(latestContent)
+            ? "Image-embedded presentations require the PowerPoint MCP integration to be configured and selected."
+            : "Image-embedded documents require the Office Word MCP integration to be configured and selected.",
+        },
         { status: 503 },
       );
     } else if (
@@ -2710,53 +2730,51 @@ export async function POST(req: Request) {
       if (!imageDataUrl) {
         return NextResponse.json({ error: "The document image could not be prepared." }, { status: 400 });
       }
-      try {
-        const imageDescription = await analyzeImageWithNvidia(
-          "Describe the visible image accurately for use in the requested document. Mention only details visible in the image and keep the description concise.",
-          imageDataUrl,
-          country,
-          userMemory,
-          thinkMode,
-          req.signal,
-          thinkOutputTokenLimit,
-        );
-        const documentMessages: ParallelChatMessage[] = messages.map((
-          message: Record<string, unknown>,
-          index: number,
-        ) => ({
-          ...message,
-          role: typeof message.role === "string" ? message.role : "user",
-          content: index === messages.length - 1
-            ? `${latestContent}\n\nImage description for the document: ${imageDescription}`
-            : typeof message.content === "string"
-              ? message.content
-              : null,
-          ...(index === messages.length - 1
-            ? { documentImageDescription: imageDescription }
-            : {}),
-        }));
-        return createResearchResponse(
-          documentMessages,
-          userId,
-          agentMode,
-          body.generatedImageHandled === true,
-          thinkMode,
-          thinkOutputTokenLimit,
-          country,
-          userName,
-          userMemory,
-          historyId,
-          persistGeneratedFiles,
-          codeAgentAnomalyReport,
-          codeGenerationMode,
-        );
-      } catch (error) {
-        console.error("Could not prepare image context for Word document:", error);
+      const imageDescription = typeof latestMessage.documentImageDescription === "string"
+        ? latestMessage.documentImageDescription.trim().slice(0, 2_000)
+        : "";
+      const preparedImage = parseImageDataUrl(imageDataUrl);
+      if (!preparedImage) {
         return NextResponse.json(
-          { error: "Could not prepare the image for this document." },
-          { status: 502 },
+          { error: "The image could not be prepared for embedding." },
+          { status: 400 },
         );
       }
+      const documentMessages: ParallelChatMessage[] = messages.map((
+        message: Record<string, unknown>,
+        index: number,
+      ) => ({
+        ...message,
+        role: typeof message.role === "string" ? message.role : "user",
+        content: index === messages.length - 1
+          ? `${latestContent}${imageDescription ? `\n\nImage description for the document: ${imageDescription}` : ""}`
+          : typeof message.content === "string"
+            ? message.content
+            : null,
+        ...(index === messages.length - 1 && imageDescription
+          ? { documentImageDescription: imageDescription }
+          : {}),
+      }));
+      return createResearchResponse(
+        documentMessages,
+        userId,
+        agentMode,
+        body.generatedImageHandled === true,
+        thinkMode,
+        thinkOutputTokenLimit,
+        country,
+        userName,
+        userMemory,
+        historyId,
+        persistGeneratedFiles,
+        codeAgentAnomalyReport,
+        codeGenerationMode,
+        {
+          data: preparedImage.bytes,
+          contentType: preparedImage.mediaType,
+          ...(imageDescription ? { caption: imageDescription } : {}),
+        },
+      );
     } else if (hasImage) {
       if (!imageDataUrl) {
         return NextResponse.json({ error: "The image could not be prepared for analysis." }, { status: 400 });

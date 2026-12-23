@@ -6,7 +6,7 @@ import { paypalBaseUrl } from "@/lib/paypal";
 
 const planAmounts: Record<string, string> = {
   "pro-monthly": "11.00",
-  "business-monthly": "60.00",
+  "business-monthly": "71.00",
   "pro-yearly": "100.00",
   "business-yearly": "400.00",
 };

@@ -79,6 +79,11 @@ export type PowerPointPendingAction = {
   provider: "powerpoint";
   toolName: "create_presentation" | "edit_presentation";
   arguments: JsonRecord;
+  images?: Array<{
+    contentType: string;
+    dataBase64: string;
+    caption?: string;
+  }>;
   historyId: string | null;
   persistFileHistory: boolean;
 };

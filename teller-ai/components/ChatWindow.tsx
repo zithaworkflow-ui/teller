@@ -54,6 +54,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, ty
 import { encodeAudioChunksToWav } from "@/lib/recording-audio";
 import { getExplicitMemoryRequest } from "@/lib/user-memory";
 import { THINK_MODE_USAGE_COST } from "@/lib/plans";
+import { shouldAutomaticallyThink } from "@/lib/think-intent";
 import type { CodeProjectVerification } from "@/lib/code-generation-types";
 import {
   inferDocumentIntent,
@@ -1402,15 +1403,21 @@ function getCodeGenerationStatus(value: unknown): CodeGenerationStatus | null {
 function AgentThinkingTasks({
   currentTask,
   isCoding,
+  thinkMode,
   codeGenerationStatus,
 }: {
   currentTask: number;
   isCoding: boolean;
+  thinkMode: boolean;
   codeGenerationStatus?: CodeGenerationStatus;
 }) {
   const tasks = isCoding
-    ? ["Analysing", "Planning", "Executing", "Analysed"]
-    : ["Analysing", "Analysed"];
+    ? thinkMode
+      ? ["Analysing", "Thinking", "Planning", "Executing", "Analysed"]
+      : ["Analysing", "Planning", "Executing", "Analysed"]
+    : thinkMode
+      ? ["Analysing", "Thinking", "Analysed"]
+      : ["Analysing", "Analysed"];
   const task = codeGenerationStatus === "queued"
     ? "Queued for project build"
     : codeGenerationStatus === "running"
@@ -1571,7 +1578,12 @@ export default function ChatWindow() {
   const [imageGenerationProgress, setImageGenerationProgress] = useState(0);
   const isThinking = loading && activeAgent === "teller" && !isGeneratingImage;
   const isShowingThinkingTasks = loading && !isGeneratingImage;
-  const thinkingTaskCount = activeAgent === "code" ? 4 : 2;
+  const [thinkModeByHistory, setThinkModeByHistory] = useState<Record<string, boolean>>({});
+  const activeThinkMode = thinkMode ||
+    Boolean(activeHistoryId && thinkModeByHistory[activeHistoryId]);
+  const thinkingTaskCount = activeAgent === "code"
+    ? activeThinkMode ? 5 : 4
+    : activeThinkMode ? 3 : 2;
   const [thinkingTaskIndex, setThinkingTaskIndex] = useState(0);
   const [codeGenerationStatusByHistory, setCodeGenerationStatusByHistory] =
     useState<Record<string, CodeGenerationStatus>>({});
@@ -3136,7 +3148,15 @@ export default function ChatWindow() {
     if (!requestHistoryId) return;
     if (requestHistoryId && loadingHistoryIdsRef.current.has(requestHistoryId)) return;
     const requestAgent = activeAgent;
-    const requestThinkMode = thinkMode;
+    const automaticallyEnabledThinkMode = !thinkMode &&
+      monthlyChatCount + THINK_MODE_USAGE_COST <= usageLimit &&
+      shouldAutomaticallyThink(submittedMessage);
+    const requestThinkMode = thinkMode || automaticallyEnabledThinkMode;
+    setThinkingTaskIndex(0);
+    setThinkModeByHistory((previous) => ({
+      ...previous,
+      [requestHistoryId]: requestThinkMode,
+    }));
     const thinkUsageLimitMessage = "Think mode uses two chats per response. Turn it off or upgrade your plan to continue.";
     const requestController = new AbortController();
     let requestTimedOut = false;
@@ -3777,6 +3797,12 @@ export default function ChatWindow() {
       updateHistoryMessages(requestHistoryId, nextMessages, { agent: requestAgent });
     } finally {
       window.clearTimeout(requestWatchdog);
+      setThinkModeByHistory((previous) => {
+        if (!(requestHistoryId in previous)) return previous;
+        const next = { ...previous };
+        delete next[requestHistoryId];
+        return next;
+      });
       if (sourceCode !== undefined) {
         setCodeGenerationStatusByHistory((previous) => {
           if (!(requestHistoryId in previous)) return previous;
@@ -5841,6 +5867,7 @@ export default function ChatWindow() {
                     <AgentThinkingTasks
                       currentTask={thinkingTaskIndex}
                       isCoding={activeAgent === "code"}
+                      thinkMode={activeThinkMode}
                       codeGenerationStatus={
                         activeHistoryId
                           ? codeGenerationStatusByHistory[activeHistoryId]
@@ -6256,13 +6283,13 @@ export default function ChatWindow() {
                   onClick={() => setThinkMode((enabled) => !enabled)}
                   disabled={loading}
                   className={`order-5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-50 sm:h-11 sm:w-11 ${
-                    thinkMode
+                    activeThinkMode
                       ? "bg-sky-400 text-neutral-950 shadow-[0_0_16px_rgba(56,189,248,0.35)] hover:bg-sky-300"
                       : "text-neutral-300 hover:bg-neutral-800 hover:text-white"
                   }`}
                   aria-label="Think mode"
-                  aria-pressed={thinkMode}
-                  title="Think responses use two chats and provide more detailed, carefully considered answers"
+                  aria-pressed={activeThinkMode}
+                  title="Think responses use two chats. It is also enabled automatically for very complex prompts when two chats are available."
                 >
                   <BrainCircuit size={21} strokeWidth={1.8} className="rotate-90" aria-hidden="true" />
                 </button>

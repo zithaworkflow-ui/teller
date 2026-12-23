@@ -24,6 +24,7 @@ import {
   createPowerPointPresentation,
   PowerPointMcpError,
   type PowerPointFile,
+  type PowerPointImage,
 } from "@/lib/powerpoint-mcp";
 import {
   consumeComposioPendingAction,
@@ -193,13 +194,46 @@ export async function POST(req: Request) {
     }
 
     if (pendingAction.provider === "powerpoint") {
+      const pendingImages = pendingAction.images ?? [];
+      const powerpointImages: PowerPointImage[] = [];
+      let totalImageBytes = 0;
+      const supportedImageTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
+      if (Array.isArray(pendingImages)) {
+        for (const image of pendingImages) {
+          if (
+            !image ||
+            typeof image.dataBase64 !== "string" ||
+            !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(image.dataBase64) ||
+            !supportedImageTypes.has(image.contentType)
+          ) {
+            return NextResponse.json({ error: "The pending PowerPoint image is invalid." }, { status: 400 });
+          }
+          const data = Buffer.from(image.dataBase64, "base64");
+          if (
+            data.length === 0 ||
+            data.length > 3 * 1024 * 1024 ||
+            data.toString("base64") !== image.dataBase64
+          ) {
+            return NextResponse.json({ error: "The pending PowerPoint image is invalid." }, { status: 400 });
+          }
+          totalImageBytes += data.length;
+          powerpointImages.push({
+            data,
+            contentType: image.contentType,
+            ...(typeof image.caption === "string" ? { caption: image.caption.slice(0, 300) } : {}),
+          });
+        }
+      }
       if (
         (pendingAction.toolName !== "create_presentation" &&
           pendingAction.toolName !== "edit_presentation") ||
         typeof pendingAction.arguments.title !== "string" ||
         !Array.isArray(pendingAction.arguments.slides) ||
         pendingAction.arguments.slides.length < 1 ||
-        pendingAction.arguments.slides.length > 30 ||
+        pendingAction.arguments.slides.length > 30 - powerpointImages.length ||
+        !Array.isArray(pendingImages) ||
+        pendingImages.length > 3 ||
+        totalImageBytes > 9 * 1024 * 1024 ||
         typeof pendingAction.persistFileHistory !== "boolean" ||
         (pendingAction.persistFileHistory && !pendingAction.historyId)
       ) {
@@ -209,6 +243,7 @@ export async function POST(req: Request) {
       const powerpointFile: PowerPointFile = await createPowerPointPresentation(
         pendingAction.arguments.title,
         pendingAction.arguments.slides,
+        powerpointImages,
       );
       const id = pendingAction.persistFileHistory && pendingAction.historyId
         ? await saveUserChatMedia(

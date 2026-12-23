@@ -4,6 +4,7 @@ import {
   completeCodeGenerationJob,
   failCodeGenerationJob,
   heartbeatCodeGenerationJob,
+  type CodeGenerationJob,
 } from "@/lib/postgres";
 import { generateCodeProject } from "@/lib/code-generation-runner";
 import { getE2BApiKey } from "@/lib/e2b-sandbox";
@@ -13,15 +14,13 @@ const POLL_INTERVAL_MS = 3_000;
 const HEARTBEAT_INTERVAL_MS = 30_000;
 let stopping = false;
 let workerLoop: Promise<void> | null = null;
+const activeJobs = new Set<Promise<void>>();
 
 function wait(milliseconds: number) {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
 
-async function runJob() {
-  const job = await claimCodeGenerationJob(workerId);
-  if (!job) return false;
-
+async function processJob(job: CodeGenerationJob) {
   console.info(`Processing code-generation job ${job.id}.`);
   const controller = new AbortController();
   const heartbeat = setInterval(() => {
@@ -67,19 +66,31 @@ async function runJob() {
   } finally {
     clearInterval(heartbeat);
   }
+}
+
+async function claimAndProcessJob() {
+  const job = await claimCodeGenerationJob(workerId);
+  if (!job) return false;
+
+  const task = processJob(job).catch((error: unknown) => {
+    console.error(`Code-generation job ${job.id} stopped unexpectedly:`, error);
+  });
+  activeJobs.add(task);
+  void task.then(() => activeJobs.delete(task));
   return true;
 }
 
 async function runLoop() {
   while (!stopping) {
     try {
-      const processedJob = await runJob();
-      if (!processedJob && !stopping) await wait(POLL_INTERVAL_MS);
+      const claimedJob = await claimAndProcessJob();
+      if (!claimedJob && !stopping) await wait(POLL_INTERVAL_MS);
     } catch (error) {
       console.error("Code-generation worker could not claim a job:", error);
       if (!stopping) await wait(POLL_INTERVAL_MS);
     }
   }
+  await Promise.all(activeJobs);
 }
 
 export function startCodeGenerationWorker() {
