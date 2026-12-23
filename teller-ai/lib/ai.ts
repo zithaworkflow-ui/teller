@@ -347,20 +347,3 @@ export async function callTellerAI(
   const message = await callTellerAICompletion(messages, options);
   return formatTellerAIReply(message);
 }
-llerAI(
-  messages: Array<{ role: string; content: string }>,
-  options?: {
-    maxTokens?: number;
-    country?: string;
-    userName?: string;
-    compactPrompt?: boolean;
-    systemPrompt?: string;
-    userMemory?: string[];
-    model?: string;
-    thinkMode?: boolean;
-    signal?: AbortSignal;
-  },
-) {
-  const message = await callTellerAICompletion(messages, options);
-  return formatTellerAIReply(message);
-}
