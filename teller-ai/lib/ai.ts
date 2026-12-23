@@ -293,7 +293,7 @@ async function callTellerAICompletion(
   });
   let modelMessages = toModelMessages(preparedMessages);
   let combinedText = "";
-  let result: Awaited<ReturnType<typeof agent.generate>>;
+  let result: Awaited<ReturnType<typeof agent.generate>> | null = null;
 
   for (let continuation = 0; continuation < 3; continuation += 1) {
     result = await agent.generate({

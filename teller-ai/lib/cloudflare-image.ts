@@ -44,6 +44,18 @@ function getProviderError(value: unknown) {
   return null;
 }
 
+export function getCloudflareImageError(status: number, value: unknown) {
+  const providerError = getProviderError(value);
+  if (
+    status === 401 ||
+    status === 403 ||
+    (providerError && /\bauth(?:entication|orization)?\b|\bunauthorized\b|\binvalid (?:api )?token\b/i.test(providerError))
+  ) {
+    return "Cloudflare rejected image generation authentication. Verify that CLOUDFLARE_ACCOUNT_ID matches the account for CLOUDFLARE_API_TOKEN and that the token has Workers AI access.";
+  }
+  return providerError || `Cloudflare image request failed (${status}).`;
+}
+
 function getImageBase64(value: unknown) {
   if (typeof value === "string") return value;
   if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
@@ -151,9 +163,7 @@ export async function generateImageWithCloudflare(
     } catch {
       responseBody = null;
     }
-    throw new Error(
-      getProviderError(responseBody) || `Cloudflare image request failed (${response.status}).`,
-    );
+    throw new Error(getCloudflareImageError(response.status, responseBody));
   }
 
   const mediaType = getImageMediaType(responseBytes, contentType);
@@ -173,9 +183,9 @@ export async function generateImageWithCloudflare(
 
   const base64Image = getImageBase64(responseBody);
   if (!base64Image || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64Image)) {
-    throw new Error(
-      getProviderError(responseBody) || "Cloudflare returned no image data.",
-    );
+    const providerError = getProviderError(responseBody);
+    if (providerError) throw new Error(getCloudflareImageError(response.status, responseBody));
+    throw new Error("Cloudflare returned no image data.");
   }
   const imageBytes = Buffer.from(base64Image, "base64");
   if (!imageBytes.length || imageBytes.toString("base64") !== base64Image) {
