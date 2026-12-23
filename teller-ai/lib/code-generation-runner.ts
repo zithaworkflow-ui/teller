@@ -1,6 +1,7 @@
 import OpenAI from "openai";
 import { codeGenerationTools } from "@/lib/code-generation-tools";
 import { formatCodingSkills, selectCodingSkills } from "@/lib/coding-skills";
+import type { CodeProjectVerification } from "@/lib/code-generation-types";
 import { buildE2BToolchainCommand, createE2BSandbox } from "@/lib/e2b-sandbox";
 import { getNvidiaChatConfig } from "@/lib/nvidia-ai";
 
@@ -9,7 +10,7 @@ const MAX_FILE_COUNT = 100;
 const MAX_FILE_SIZE = 500_000;
 const MAX_PROJECT_SIZE = 5_000_000;
 const MAX_ARCHIVE_SIZE = 20_000_000;
-const MAX_TURNS = 20;
+const MAX_TURNS = 10;
 const COMMAND_TIMEOUT_MS = 600_000;
 const ALLOWED_COMMANDS = new Set([
   "npm install",
@@ -103,6 +104,29 @@ export function canAutoPackageProject(
   );
 }
 
+export function getProjectVerification(
+  filePaths: Set<string>,
+  checkResults: ReadonlyMap<string, boolean>,
+): CodeProjectVerification {
+  if (isStaticHtmlProject(filePaths)) {
+    return { kind: "static", checks: [] };
+  }
+  const checks = [...checkResults]
+    .filter(([command, passed]) => command !== "npm install" && passed)
+    .map(([command]) => command);
+  if (
+    !checks.includes("npm test") ||
+    !checks.some((command) => (
+      command === "npm run build" ||
+      command === "npm run typecheck" ||
+      command === "npx tsc --noEmit"
+    ))
+  ) {
+    throw new Error("Project verification is incomplete; the archive cannot be packaged.");
+  }
+  return { kind: "application", checks };
+}
+
 export function buildE2BArchiveCommand(staticProject: boolean) {
   const excludedDirectories = [
     "node_modules",
@@ -182,7 +206,6 @@ export async function generateCodeProject(
               ]
             : []),
           "Finally, provide a concise summary after packaging the project.",
-          "Never ask the user to reply OK or continue after a response-length limit. If your own response is truncated, resume internally through additional tool calls; do not include a continuation request in the summary.",
         ].join(" "),
       },
       {
@@ -196,6 +219,8 @@ export async function generateCodeProject(
     let projectName = "";
     let testsPassed = false;
     let buildOrTypecheckPassed = false;
+    const checkResults = new Map<string, boolean>();
+    let verification: CodeProjectVerification | null = null;
     const generatedFilePaths = new Set<string>();
     let finalMessage = "";
     const createArchive = async (): Promise<{ error: string } | { bytes: Uint8Array }> => {
@@ -227,19 +252,6 @@ export async function generateCodeProject(
       }, { signal });
       const assistantMessage = response.choices[0]?.message;
       if (!assistantMessage) throw new Error("NVIDIA returned an empty code-generation response.");
-      if (response.choices[0]?.finish_reason === "length") {
-        if (typeof assistantMessage.content === "string" && assistantMessage.content.trim()) {
-          messages.push({
-            role: "assistant",
-            content: assistantMessage.content,
-          });
-        }
-        messages.push({
-          role: "user",
-          content: "Your previous response was truncated. Resume internally with the remaining code or tool calls. Do not execute a partial tool call and do not ask the user to reply.",
-        });
-        continue;
-      }
       messages.push(assistantMessage);
 
       if (!assistantMessage.tool_calls?.length) {
@@ -268,6 +280,7 @@ export async function generateCodeProject(
             }
             testsPassed = false;
             buildOrTypecheckPassed = false;
+            checkResults.clear();
             result = `Successfully wrote ${files.length} project files.`;
           }
         } else if (toolCall.function.name === "run_terminal") {
@@ -278,6 +291,7 @@ export async function generateCodeProject(
             if (command === "npm install") {
               testsPassed = false;
               buildOrTypecheckPassed = false;
+              checkResults.clear();
             }
             const process = await sandbox.commands.run(command, {
               cwd: PROJECT_DIRECTORY,
@@ -285,6 +299,13 @@ export async function generateCodeProject(
               signal,
             });
             const succeeded = process.exitCode === 0;
+            if (
+              command === "npm test" ||
+              command === "npm run build" ||
+              command === "npm run lint" ||
+              command === "npm run typecheck" ||
+              command === "npx tsc --noEmit"
+            ) checkResults.set(command, succeeded);
             if (command === "npm test") testsPassed = succeeded;
             if (
               command === "npm run build" ||
@@ -321,6 +342,7 @@ export async function generateCodeProject(
             }
             archiveBytes = archive.bytes;
             projectName = safeProjectName;
+            verification = getProjectVerification(generatedFilePaths, checkResults);
             result = "The verified project was packaged successfully.";
           }
         } else {
@@ -368,6 +390,7 @@ export async function generateCodeProject(
       const archive = await createArchive();
       if ("error" in archive) throw new Error(archive.error);
       archiveBytes = archive.bytes;
+      verification = getProjectVerification(generatedFilePaths, checkResults);
       if (!finalMessage.trim()) {
         finalMessage = "Your project is ready to download.";
       } else {
@@ -375,10 +398,10 @@ export async function generateCodeProject(
       }
     }
 
-    if (!archiveBytes) {
+    if (!archiveBytes || !verification) {
       throw new Error("The project was not packaged after verification. Please try the request again.");
     }
-    return { archiveBytes, projectName, message: finalMessage };
+    return { archiveBytes, projectName, message: finalMessage, verification };
   } finally {
     try {
       await sandbox.kill();

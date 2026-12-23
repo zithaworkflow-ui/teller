@@ -1,6 +1,7 @@
 import { Pool } from "pg";
 import { MAX_USER_MEMORIES, MAX_USER_MEMORY_CHARS } from "@/lib/user-memory";
 import type { PendingAppAction } from "@/lib/composio";
+import type { CodeProjectVerification } from "@/lib/code-generation-types";
 
 type UserChatData = {
   history: unknown[];
@@ -62,8 +63,25 @@ export type UserCodeGenerationJob = {
   mediaId: string | null;
   projectName: string | null;
   message: string | null;
+  verification: CodeProjectVerification | null;
   error: string | null;
 };
+
+function parseCodeProjectVerification(value: unknown): CodeProjectVerification | null {
+  if (value === null) return null;
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("Stored project verification data is invalid.");
+  }
+  const verification = value as Record<string, unknown>;
+  if (
+    (verification.kind !== "static" && verification.kind !== "application") ||
+    !Array.isArray(verification.checks) ||
+    !verification.checks.every((check): check is string => typeof check === "string")
+  ) {
+    throw new Error("Stored project verification data is invalid.");
+  }
+  return { kind: verification.kind, checks: verification.checks };
+}
 
 const globalForPostgres = globalThis as typeof globalThis & {
   tellerPostgresPool?: Pool;
@@ -203,10 +221,15 @@ async function ensureSchema() {
           media_id UUID,
           project_name TEXT,
           message TEXT,
+          verification JSONB,
           error TEXT,
           created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
+      `);
+      await getPool().query(`
+        ALTER TABLE teller_code_generation_jobs
+        ADD COLUMN IF NOT EXISTS verification JSONB
       `);
       await getPool().query(`
         CREATE INDEX IF NOT EXISTS teller_code_generation_jobs_queue_idx
@@ -909,10 +932,11 @@ export async function getUserCodeGenerationJob(userId: string, jobId: string): P
     media_id: string | null;
     project_name: string | null;
     message: string | null;
+    verification: unknown;
     error: string | null;
   }>(
     `
-      SELECT id, status, media_id, project_name, message, error
+      SELECT id, status, media_id, project_name, message, verification, error
       FROM teller_code_generation_jobs
       WHERE user_id = $1 AND id = $2
     `,
@@ -926,6 +950,7 @@ export async function getUserCodeGenerationJob(userId: string, jobId: string): P
         mediaId: row.media_id,
         projectName: row.project_name,
         message: row.message,
+        verification: parseCodeProjectVerification(row.verification),
         error: row.error,
       }
     : null;
@@ -1005,6 +1030,7 @@ export async function completeCodeGenerationJob(input: {
   fileName: string;
   projectName: string;
   message: string;
+  verification: CodeProjectVerification;
   mediaData: Buffer;
 }) {
   await ensureSchema();
@@ -1042,11 +1068,17 @@ export async function completeCodeGenerationJob(input: {
     await client.query(
       `
         UPDATE teller_code_generation_jobs
-        SET status = 'completed', media_id = $2, project_name = $3, message = $4,
+        SET status = 'completed', media_id = $2, project_name = $3, message = $4, verification = $5::jsonb,
             prompt = '', source_code = NULL, updated_at = NOW()
         WHERE id = $1
       `,
-      [input.job.id, mediaId, input.projectName, input.message.slice(0, 1000)],
+      [
+        input.job.id,
+        mediaId,
+        input.projectName,
+        input.message.slice(0, 1000),
+        JSON.stringify(input.verification),
+      ],
     );
     await client.query("COMMIT");
     return mediaId;

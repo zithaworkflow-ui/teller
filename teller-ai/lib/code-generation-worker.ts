@@ -42,6 +42,7 @@ async function runJob() {
       fileName: `code-generator:${project.projectName}.zip`,
       projectName: project.projectName,
       message: project.message,
+      verification: project.verification,
       mediaData: Buffer.from(project.archiveBytes),
     });
     if (!mediaId) {

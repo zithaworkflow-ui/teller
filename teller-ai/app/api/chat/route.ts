@@ -764,6 +764,7 @@ async function runParallelResearch(
   historyId: string | null,
   persistGeneratedFiles: boolean,
   codeAgentAnomalyReport: Pick<AnomalyEvent, "id" | "title" | "findings"> | null = null,
+  codeGenerationMode = false,
 ) {
   const isMapsAgent = agentMode === "maps";
   const isSpecialtyAgent = agentMode !== "teller";
@@ -990,6 +991,9 @@ async function runParallelResearch(
               maxTokens: thinkMode ? thinkOutputTokenLimit : undefined,
               signal,
               systemPrompt: [
+                codeGenerationMode
+                  ? "Provide the requested implementation directly in this chat using fenced, language-labeled code blocks, with filenames for multi-file projects. Do not start project generation or claim to create a ZIP; ZIP creation is available only through the user's explicit Create project ZIP action."
+                  : "",
                 userId
                   ? "The user is signed in to this chat. Do not ask them to sign in to save chat history or generate images; this does not authorize connected apps."
                   : "",
@@ -1391,6 +1395,11 @@ async function runParallelResearch(
           thinkMode,
           signal,
           systemPrompt: [
+            ...(codeGenerationMode
+              ? [
+                  "Provide the requested implementation directly in this chat using fenced, language-labeled code blocks, with filenames for multi-file projects. Do not start project generation or claim to create a ZIP; ZIP creation is available only through the user's explicit Create project ZIP action.",
+                ]
+              : []),
             ...(agentMode === "code"
               ? [
                   [
@@ -2269,6 +2278,7 @@ function createResearchResponse(
   historyId: string | null,
   persistGeneratedFiles: boolean,
   codeAgentAnomalyReport: Pick<AnomalyEvent, "id" | "title" | "findings"> | null = null,
+  codeGenerationMode = false,
 ) {
   const encoder = new TextEncoder();
   let clientDisconnected = false;
@@ -2298,6 +2308,7 @@ function createResearchResponse(
           historyId,
           persistGeneratedFiles,
           codeAgentAnomalyReport,
+          codeGenerationMode,
         );
         if (result.pendingAction) {
           const usageCount = userId && userId !== LOCAL_TEST_USER_ID
@@ -2375,6 +2386,7 @@ export async function POST(req: Request) {
     const agentMode: ChatAgent = body.agent === "maps" || body.agent === "monday" || body.agent === "code"
       ? body.agent
       : "teller";
+    const codeGenerationMode = agentMode === "teller" && body.codeGenerationMode === true;
     let codeAgentAnomalyReport: Pick<AnomalyEvent, "id" | "title" | "findings"> | null = null;
     if (agentMode === "code") {
       if (!identity || !isAnomalyReviewer(identity.email, identity.email_verified)) {
@@ -2736,6 +2748,7 @@ export async function POST(req: Request) {
           historyId,
           persistGeneratedFiles,
           codeAgentAnomalyReport,
+          codeGenerationMode,
         );
       } catch (error) {
         console.error("Could not prepare image context for Word document:", error);
@@ -2817,6 +2830,7 @@ export async function POST(req: Request) {
         historyId,
         persistGeneratedFiles,
         codeAgentAnomalyReport,
+        codeGenerationMode,
       );
     }
     if (reply === null) {

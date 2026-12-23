@@ -75,11 +75,14 @@ export async function POST(request: Request) {
         { status: 400 },
       );
     }
-    if ("sourceCode" in body && typeof body.sourceCode !== "string") {
-      return NextResponse.json({ error: "The supplied source code must be text." }, { status: 400 });
+    if (typeof body.sourceCode !== "string") {
+      return NextResponse.json(
+        { error: "Create a project ZIP from a code response to start project generation." },
+        { status: 400 },
+      );
     }
-    const sourceCode = typeof body.sourceCode === "string" ? body.sourceCode : null;
-    if (sourceCode !== null && (!sourceCode.trim() || sourceCode.length > MAX_SOURCE_CODE_LENGTH)) {
+    const sourceCode = body.sourceCode;
+    if (!sourceCode.trim() || sourceCode.length > MAX_SOURCE_CODE_LENGTH) {
       return NextResponse.json(
         { error: `The supplied source code must be between 1 and ${MAX_SOURCE_CODE_LENGTH} characters.` },
         { status: 413 },
@@ -150,6 +153,7 @@ export async function GET(request: Request) {
         "Content-Disposition": `attachment; filename="${job.projectName}.zip"`,
         "Cache-Control": "no-store",
         "X-Project-Message": encodeURIComponent(job.message || ""),
+        "X-Project-Verification": encodeURIComponent(JSON.stringify(job.verification)),
         "X-Project-File-Id": job.mediaId,
         "X-Content-Type-Options": "nosniff",
       },

@@ -60,11 +60,9 @@ body {
   flex: none;
   place-items: center;
   overflow: hidden;
-  border-radius: 18%;
-  background: radial-gradient(circle at 50% 42%, rgb(255 255 255 / 5%), transparent 62%);
-  box-shadow:
-    inset 0 0 48px rgb(255 255 255 / 2%),
-    0 20px 60px rgb(0 0 0 / 18%);
+  border-radius: 22%;
+  background: radial-gradient(circle at 50% 45%, rgb(255 255 255 / 5%), transparent 62%);
+  box-shadow: inset 0 0 48px rgb(255 255 255 / 2%);
 }
 
 .image-generation-progress {
@@ -86,7 +84,7 @@ body {
 }
 
 .image-generation-screen__dot {
-  width: 0.24rem;
+  width: 0.26rem;
   aspect-ratio: 1;
   border-radius: 50%;
   background: #d4d4d4;

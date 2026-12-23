@@ -54,6 +54,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, ty
 import { encodeAudioChunksToWav } from "@/lib/recording-audio";
 import { getExplicitMemoryRequest } from "@/lib/user-memory";
 import { THINK_MODE_USAGE_COST } from "@/lib/plans";
+import type { CodeProjectVerification } from "@/lib/code-generation-types";
 import {
   inferDocumentIntent,
   requestsImagesInDocument,
@@ -73,7 +74,7 @@ const PROMPT_SUGGESTIONS = [
   { action: "image", label: "Create or edit image", icon: ImagePlus },
   { action: "write", label: "Write or edit", icon: PenLine },
   { action: "search", label: "Search the web", icon: Search },
-  { action: "code", label: "Build a project", icon: Code2 },
+  { action: "code", label: "Write code", icon: Code2 },
 ] satisfies Array<{ action: PromptAction; label: string; icon: typeof ImagePlus }>;
 
 const IMAGE_PROMPT_TEMPLATES = [
@@ -448,8 +449,39 @@ type ChatDocumentFile = {
   id?: string;
   fileName: string;
   contentType: string;
+  fileSize?: number;
   dataUrl?: string;
+  projectVerification?: CodeProjectVerification | null;
 };
+
+function parseProjectVerificationHeader(value: string | null): CodeProjectVerification | null {
+  if (value === null) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(decodeURIComponent(value));
+  } catch {
+    throw new Error("Project verification details could not be read.");
+  }
+  if (parsed === null) return null;
+  if (typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("Project verification details were invalid.");
+  }
+  const verification = parsed as Record<string, unknown>;
+  if (
+    (verification.kind !== "static" && verification.kind !== "application") ||
+    !Array.isArray(verification.checks) ||
+    !verification.checks.every((check): check is string => typeof check === "string")
+  ) {
+    throw new Error("Project verification details were invalid.");
+  }
+  return { kind: verification.kind, checks: verification.checks };
+}
+
+function formatFileSize(fileSize: number) {
+  return fileSize < 1024 * 1024
+    ? `${Math.max(1, Math.round(fileSize / 1024))} KB`
+    : `${(fileSize / 1024 / 1024).toFixed(1)} MB`;
+}
 
 function getOfficeDocumentBrand(file: ChatDocumentFile) {
   const fileName = file.fileName.toLowerCase();
@@ -527,63 +559,115 @@ function ChatDocumentCard({
   const isZip = file.fileName.toLowerCase().endsWith(".zip") || file.contentType === "application/zip";
 
   return (
-    <article className={`mb-3 ${compact ? "inline-flex w-fit" : "flex w-full"} max-w-full items-center gap-3 rounded-xl border border-neutral-700/80 bg-neutral-900/80 p-3 text-neutral-200 shadow-sm`}>
-      <DocumentFileBadge file={file} />
+    <article className={isZip
+      ? "mb-3 flex w-full max-w-full flex-wrap items-start gap-4 rounded-2xl border border-neutral-700/80 bg-gradient-to-br from-neutral-900 via-neutral-900 to-neutral-950 p-4 text-neutral-200 shadow-xl shadow-black/10"
+      : `mb-3 ${compact ? "inline-flex w-fit" : "flex w-full"} max-w-full items-center gap-3 rounded-xl border border-neutral-700/80 bg-neutral-900/80 p-3 text-neutral-200 shadow-sm`
+    }>
+      <DocumentFileBadge file={file} large={isZip} />
       <div className="min-w-0 flex-1">
+        {isZip && (
+          <p className="mb-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-neutral-400">
+            Generated project
+          </p>
+        )}
         <p
-          className={`${compact ? "max-w-[min(30rem,calc(100vw-14rem))]" : "max-w-full"} truncate text-sm font-medium text-neutral-100`}
+          className={`${compact && !isZip ? "max-w-[min(30rem,calc(100vw-14rem))]" : "max-w-full"} truncate text-sm font-medium text-neutral-100`}
           title={file.fileName}
         >
           {file.fileName}
         </p>
         <p className="mt-1 text-xs text-neutral-400">
-          {brand ? `Microsoft ${brand.name} document` : isZip ? "ZIP archive" : "Document"}
+          {brand
+            ? `Microsoft ${brand.name} document`
+            : isZip
+              ? `ZIP archive${file.fileSize ? ` · ${formatFileSize(file.fileSize)}` : ""}`
+              : "Document"}
         </p>
-      </div>
-      <div
-        className="relative shrink-0"
-        onBlur={(event) => {
-          if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) {
-            setIsDownloadMenuOpen(false);
-          }
-        }}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") setIsDownloadMenuOpen(false);
-        }}
-      >
-        <button
-          type="button"
-          onClick={() => setIsDownloadMenuOpen((open) => !open)}
-          aria-label={`Download options for ${file.fileName}`}
-          aria-haspopup="menu"
-          aria-expanded={isDownloadMenuOpen}
-          className="inline-flex items-center gap-2 rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-2 text-xs font-medium text-neutral-100 transition hover:border-neutral-600 hover:bg-neutral-700"
-        >
-          <Download size={14} aria-hidden="true" />
-          <span>Download</span>
-          <ChevronDown size={14} aria-hidden="true" />
-        </button>
-        {isDownloadMenuOpen && (
-          <div
-            role="menu"
-            aria-label={`Download ${file.fileName}`}
-            className="absolute right-0 top-full z-30 mt-1 min-w-40 rounded-lg border border-neutral-700 bg-neutral-900 p-1 shadow-xl"
-          >
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                setIsDownloadMenuOpen(false);
-                onDownload();
-              }}
-              className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm text-neutral-200 transition hover:bg-neutral-800 hover:text-white"
-            >
-              <Download size={14} aria-hidden="true" />
-              Download file
-            </button>
+        {isZip && (
+          <div className="mt-4 space-y-2" role="group" aria-label="Project verification">
+            <p className="text-[11px] font-medium uppercase tracking-wide text-neutral-400">
+              Verification
+            </p>
+            {file.projectVerification?.kind === "application" && file.projectVerification.checks.length > 0 ? (
+              <div className="flex flex-wrap gap-2">
+                {file.projectVerification.checks.map((check) => (
+                  <span
+                    key={check}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-300"
+                  >
+                    <Check size={12} aria-hidden="true" />
+                    {check} passed
+                  </span>
+                ))}
+              </div>
+            ) : file.projectVerification?.kind === "static" ? (
+              <span className="inline-flex rounded-full bg-neutral-800 px-2.5 py-1 text-[11px] text-neutral-300">
+                Static project · npm checks not required
+              </span>
+            ) : (
+              <span className="text-xs text-neutral-500">
+                Verification details are unavailable for this archive.
+              </span>
+            )}
           </div>
         )}
       </div>
+      {isZip ? (
+        <button
+          type="button"
+          onClick={onDownload}
+          aria-label={`Download project ZIP ${file.fileName}`}
+          className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-xs font-semibold text-neutral-950 transition hover:bg-neutral-200"
+        >
+          <Download size={14} aria-hidden="true" />
+          Download ZIP
+        </button>
+      ) : (
+        <div
+          className="relative shrink-0"
+          onBlur={(event) => {
+            if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) {
+              setIsDownloadMenuOpen(false);
+            }
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") setIsDownloadMenuOpen(false);
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => setIsDownloadMenuOpen((open) => !open)}
+            aria-label={`Download options for ${file.fileName}`}
+            aria-haspopup="menu"
+            aria-expanded={isDownloadMenuOpen}
+            className="inline-flex items-center gap-2 rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-2 text-xs font-medium text-neutral-100 transition hover:border-neutral-600 hover:bg-neutral-700"
+          >
+            <Download size={14} aria-hidden="true" />
+            <span>Download</span>
+            <ChevronDown size={14} aria-hidden="true" />
+          </button>
+          {isDownloadMenuOpen && (
+            <div
+              role="menu"
+              aria-label={`Download ${file.fileName}`}
+              className="absolute right-0 top-full z-30 mt-1 min-w-40 rounded-lg border border-neutral-700 bg-neutral-900 p-1 shadow-xl"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setIsDownloadMenuOpen(false);
+                  onDownload();
+                }}
+                className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm text-neutral-200 transition hover:bg-neutral-800 hover:text-white"
+              >
+                <Download size={14} aria-hidden="true" />
+                Download file
+              </button>
+            </div>
+          )}
+        </div>
+      )}
     </article>
   );
 }
@@ -3012,12 +3096,13 @@ export default function ChatWindow() {
     const trimmedMessage = messageText.trim();
     const submittedMessage = trimmedMessage;
     if (!submittedMessage) return;
-    const shouldBuildProject = activeAgent === "teller" &&
-      !selectedPromptAction &&
-      inferCodeIntentHeuristic(submittedMessage) === "PROJECT_ZIP";
     const requestPromptAction = sourceCode !== undefined
       ? "code"
-      : selectedPromptAction ?? (shouldBuildProject ? "code" : null);
+      : selectedPromptAction ??
+        (activeAgent === "teller" &&
+        inferCodeIntentHeuristic(submittedMessage) === "PROJECT_ZIP"
+          ? "code"
+          : null);
     if (
       activeAgent === "code" &&
       !codeAgentAnomalyId &&
@@ -3043,7 +3128,7 @@ export default function ChatWindow() {
       return;
     }
     if (
-      requestPromptAction !== "code" &&
+      sourceCode === undefined &&
       monthlyChatCount >= usageLimit &&
       !getExplicitMemoryRequest(submittedMessage)
     ) return;
@@ -3055,7 +3140,7 @@ export default function ChatWindow() {
     const thinkUsageLimitMessage = "Think mode uses two chats per response. Turn it off or upgrade your plan to continue.";
     const requestController = new AbortController();
     let requestTimedOut = false;
-    const requestWatchdogMs = requestPromptAction === "code"
+    const requestWatchdogMs = sourceCode !== undefined
       ? 30 * 60 * 1000
       : 5 * 60 * 1000;
     const requestWatchdog = window.setTimeout(() => {
@@ -3135,6 +3220,7 @@ export default function ChatWindow() {
         : documentImageMessage?.imageStoragePath;
       const requestBody = JSON.stringify({
         agent: requestAgent,
+        codeGenerationMode: sourceCode === undefined && requestPromptAction === "code",
         ...(requestAgent === "code"
           ? {
               anomalyReportId: [...chatMessages]
@@ -3241,9 +3327,9 @@ export default function ChatWindow() {
       return data;
     };
     try {
-      if (requestPromptAction === "code") {
+      if (sourceCode !== undefined) {
         if (requestAgent !== "teller") {
-          throw new Error("Build a project is available only in the primary agent.");
+          throw new Error("Project ZIP creation is available only in the primary agent.");
         }
         if (requestFile) {
           throw new Error("Project generation currently accepts text-only requests. Remove the attachment and try again.");
@@ -3339,6 +3425,9 @@ export default function ChatWindow() {
           "generated-project.zip";
         const fileId = response.headers.get("X-Project-File-Id");
         if (!fileId) throw new Error("The generated ZIP was not saved to File history.");
+        const projectVerification = parseProjectVerificationHeader(
+          response.headers.get("X-Project-Verification"),
+        );
         const download = { fileId, fileName };
         const assistantMessage: Message = {
           role: "assistant",
@@ -3350,6 +3439,8 @@ export default function ChatWindow() {
             id: fileId,
             fileName,
             contentType: "application/zip",
+            fileSize: archive.size,
+            projectVerification,
           }],
         };
         const nextMessages = [...updatedMessages, assistantMessage];
@@ -3686,7 +3777,7 @@ export default function ChatWindow() {
       updateHistoryMessages(requestHistoryId, nextMessages, { agent: requestAgent });
     } finally {
       window.clearTimeout(requestWatchdog);
-      if (requestPromptAction === "code") {
+      if (sourceCode !== undefined) {
         setCodeGenerationStatusByHistory((previous) => {
           if (!(requestHistoryId in previous)) return previous;
           const next = { ...previous };
@@ -6056,7 +6147,7 @@ export default function ChatWindow() {
                               });
                             }}
                             disabled={loading || isUnavailable}
-                            title={isUnavailable ? "Build a project is only available in the primary agent" : undefined}
+                            title={isUnavailable ? "Code writing is only available in the primary agent" : undefined}
                             className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-neutral-200 transition hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50"
                           >
                             <Icon
@@ -6103,7 +6194,7 @@ export default function ChatWindow() {
                     className="order-3 max-h-[45dvh] min-h-10 min-w-0 flex-1 resize-none select-text overflow-y-auto bg-transparent px-1 py-2 text-sm leading-5 text-white outline-none placeholder:text-neutral-500 sm:max-h-[45vh] sm:min-h-11 sm:px-2 sm:py-3"
                     placeholder={
                       selectedPromptAction === "code"
-                        ? "Describe the project you want to build..."
+                        ? "Describe the code you want to write..."
                         : selectedPromptAction
                           ? "Complete your prompt..."
                           : "Ask Grope anything..."

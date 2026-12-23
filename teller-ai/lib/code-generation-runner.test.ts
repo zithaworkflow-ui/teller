@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import {
   buildE2BArchiveCommand,
   canAutoPackageProject,
+  getProjectVerification,
   isStaticHtmlProject,
 } from "./code-generation-runner";
 
@@ -54,6 +55,43 @@ describe("canAutoPackageProject", () => {
 
   it("does not package when no project files were recorded", () => {
     assert.equal(canAutoPackageProject(new Set(), true, true), false);
+  });
+});
+
+describe("getProjectVerification", () => {
+  it("reports the checks completed for application projects", () => {
+    assert.deepEqual(
+      getProjectVerification(
+        new Set(["package.json", "src/main.ts"]),
+        new Map([
+          ["npm test", true],
+          ["npm run build", false],
+          ["npm run typecheck", true],
+          ["npm run lint", true],
+        ]),
+      ),
+      {
+        kind: "application",
+        checks: ["npm test", "npm run typecheck", "npm run lint"],
+      },
+    );
+  });
+
+  it("marks static projects as not requiring npm checks", () => {
+    assert.deepEqual(
+      getProjectVerification(new Set(["index.html"]), new Map()),
+      { kind: "static", checks: [] },
+    );
+  });
+
+  it("rejects application projects with incomplete verification", () => {
+    assert.throws(
+      () => getProjectVerification(
+        new Set(["package.json"]),
+        new Map([["npm test", true]]),
+      ),
+      /verification is incomplete/i,
+    );
   });
 });
 

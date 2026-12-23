@@ -291,29 +291,11 @@ async function callTellerAICompletion(
     temperature: 0.7,
     stopWhen: isStepCount(1),
   });
-  let modelMessages = toModelMessages(preparedMessages);
-  let combinedText = "";
-  let result: Awaited<ReturnType<typeof agent.generate>> | null = null;
+  const result = await agent.generate({
+    messages: toModelMessages(preparedMessages),
+    ...(options?.signal ? { abortSignal: options.signal } : {}),
+  });
 
-  for (let continuation = 0; continuation < 3; continuation += 1) {
-    result = await agent.generate({
-      messages: modelMessages,
-      ...(options?.signal ? { abortSignal: options.signal } : {}),
-    });
-    combinedText += result.text;
-    if (result.finishReason !== "length" || result.staticToolCalls.length > 0) break;
-
-    modelMessages = [
-      ...modelMessages,
-      { role: "assistant", content: result.text },
-      {
-        role: "user",
-        content: "Your previous response was truncated. Continue internally from the end of it; do not ask the user to reply or repeat the partial text.",
-      },
-    ];
-  }
-
-  if (!result) throw new Error("NVIDIA returned no chat completion.");
   const toolCalls = result.staticToolCalls.map((toolCall) => ({
     id: toolCall.toolCallId,
     type: "function" as const,
@@ -323,7 +305,7 @@ async function callTellerAICompletion(
     },
   }));
   return {
-    content: combinedText,
+    content: result.text,
     ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
     finish_reason: result.finishReason,
   };
@@ -349,6 +331,23 @@ export async function callTellerAIWithTools(
 }
 
 export async function callTellerAI(
+  messages: Array<{ role: string; content: string }>,
+  options?: {
+    maxTokens?: number;
+    country?: string;
+    userName?: string;
+    compactPrompt?: boolean;
+    systemPrompt?: string;
+    userMemory?: string[];
+    model?: string;
+    thinkMode?: boolean;
+    signal?: AbortSignal;
+  },
+) {
+  const message = await callTellerAICompletion(messages, options);
+  return formatTellerAIReply(message);
+}
+llerAI(
   messages: Array<{ role: string; content: string }>,
   options?: {
     maxTokens?: number;
