@@ -78,15 +78,9 @@ export type TellerAIMessage = {
   finish_reason?: string;
 };
 
-function addOutputLimitNotice(content: string) {
-  const fenceCount = content.match(/^[ \t]*```[^\r\n]*$/gm)?.length ?? 0;
-  const completedContent = fenceCount % 2 === 1 ? `${content}\n\`\`\`` : content;
-  return `${completedContent}\n\nThe response reached its length limit before it was complete. Reply **OK** and I'll continue from where I stopped.`;
-}
-
 export function formatTellerAIReply(message: TellerAIMessage) {
   const content = message.content || "Sorry, I could not generate a response.";
-  return message.finish_reason === "length" ? addOutputLimitNotice(content) : content;
+  return content;
 }
 
 export function getConfiguredMaxThinkOutputTokens() {
@@ -297,11 +291,29 @@ async function callTellerAICompletion(
     temperature: 0.7,
     stopWhen: isStepCount(1),
   });
-  const result = await agent.generate({
-    messages: toModelMessages(preparedMessages),
-    ...(options?.signal ? { abortSignal: options.signal } : {}),
-  });
+  let modelMessages = toModelMessages(preparedMessages);
+  let combinedText = "";
+  let result: Awaited<ReturnType<typeof agent.generate>>;
 
+  for (let continuation = 0; continuation < 3; continuation += 1) {
+    result = await agent.generate({
+      messages: modelMessages,
+      ...(options?.signal ? { abortSignal: options.signal } : {}),
+    });
+    combinedText += result.text;
+    if (result.finishReason !== "length" || result.staticToolCalls.length > 0) break;
+
+    modelMessages = [
+      ...modelMessages,
+      { role: "assistant", content: result.text },
+      {
+        role: "user",
+        content: "Your previous response was truncated. Continue internally from the end of it; do not ask the user to reply or repeat the partial text.",
+      },
+    ];
+  }
+
+  if (!result) throw new Error("NVIDIA returned no chat completion.");
   const toolCalls = result.staticToolCalls.map((toolCall) => ({
     id: toolCall.toolCallId,
     type: "function" as const,
@@ -311,7 +323,7 @@ async function callTellerAICompletion(
     },
   }));
   return {
-    content: result.text,
+    content: combinedText,
     ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
     finish_reason: result.finishReason,
   };

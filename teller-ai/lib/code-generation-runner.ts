@@ -9,7 +9,7 @@ const MAX_FILE_COUNT = 100;
 const MAX_FILE_SIZE = 500_000;
 const MAX_PROJECT_SIZE = 5_000_000;
 const MAX_ARCHIVE_SIZE = 20_000_000;
-const MAX_TURNS = 10;
+const MAX_TURNS = 20;
 const COMMAND_TIMEOUT_MS = 600_000;
 const ALLOWED_COMMANDS = new Set([
   "npm install",
@@ -182,6 +182,7 @@ export async function generateCodeProject(
               ]
             : []),
           "Finally, provide a concise summary after packaging the project.",
+          "Never ask the user to reply OK or continue after a response-length limit. If your own response is truncated, resume internally through additional tool calls; do not include a continuation request in the summary.",
         ].join(" "),
       },
       {
@@ -226,6 +227,19 @@ export async function generateCodeProject(
       }, { signal });
       const assistantMessage = response.choices[0]?.message;
       if (!assistantMessage) throw new Error("NVIDIA returned an empty code-generation response.");
+      if (response.choices[0]?.finish_reason === "length") {
+        if (typeof assistantMessage.content === "string" && assistantMessage.content.trim()) {
+          messages.push({
+            role: "assistant",
+            content: assistantMessage.content,
+          });
+        }
+        messages.push({
+          role: "user",
+          content: "Your previous response was truncated. Resume internally with the remaining code or tool calls. Do not execute a partial tool call and do not ask the user to reply.",
+        });
+        continue;
+      }
       messages.push(assistantMessage);
 
       if (!assistantMessage.tool_calls?.length) {
