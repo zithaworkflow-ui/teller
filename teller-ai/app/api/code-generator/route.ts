@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/auth0-auth";
 import { startCodeGenerationWorker } from "@/lib/code-generation-worker";
+import { classifyCodeIntent } from "@/lib/code-intent";
 import {
   enqueueCodeGenerationJob,
   getCurrentUsageDate,
@@ -75,17 +76,31 @@ export async function POST(request: Request) {
         { status: 400 },
       );
     }
-    if (typeof body.sourceCode !== "string") {
+    let sourceCode: string | null;
+    let decisionUsed = false;
+    if (typeof body.sourceCode === "string") {
+      if (!body.sourceCode.trim() || body.sourceCode.length > MAX_SOURCE_CODE_LENGTH) {
+        return NextResponse.json(
+          { error: `The supplied source code must be between 1 and ${MAX_SOURCE_CODE_LENGTH} characters.` },
+          { status: 413 },
+        );
+      }
+      sourceCode = body.sourceCode;
+      decisionUsed = (await classifyCodeIntent(prompt)).decisionUsed;
+    } else if (body.automatic === true && body.sourceCode === undefined) {
+      const codeDecision = await classifyCodeIntent(prompt);
+      if (codeDecision.intent !== "PROJECT_ZIP") {
+        return NextResponse.json({
+          strategy: "SHOW_CODE",
+          decisionUsed: codeDecision.decisionUsed,
+        });
+      }
+      sourceCode = null;
+      decisionUsed = codeDecision.decisionUsed;
+    } else {
       return NextResponse.json(
         { error: "Create a project ZIP from a code response to start project generation." },
         { status: 400 },
-      );
-    }
-    const sourceCode = body.sourceCode;
-    if (!sourceCode.trim() || sourceCode.length > MAX_SOURCE_CODE_LENGTH) {
-      return NextResponse.json(
-        { error: `The supplied source code must be between 1 and ${MAX_SOURCE_CODE_LENGTH} characters.` },
-        { status: 413 },
       );
     }
     const workerError = startCodeGenerationWorkerOrRespond();
@@ -99,7 +114,7 @@ export async function POST(request: Request) {
       usageDate,
       usageReserved: false,
     });
-    return NextResponse.json({ jobId, status: "queued" }, {
+    return NextResponse.json({ jobId, status: "queued", decisionUsed }, {
       status: 202,
       headers: { "Retry-After": "3", "Cache-Control": "no-store" },
     });

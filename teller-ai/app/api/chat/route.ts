@@ -762,6 +762,7 @@ async function runParallelResearch(
   userName: string | undefined,
   userMemory: string[],
   onSites: (sites: string[]) => void,
+  onDecisionUsed: () => void,
   signal: AbortSignal,
   historyId: string | null,
   persistGeneratedFiles: boolean,
@@ -932,7 +933,7 @@ async function runParallelResearch(
     : null;
   const toolIntent = isStandaloneAcknowledgement
     ? "CHAT_ONLY"
-    : await classifyToolIntent(latestUserContent, previousAssistantContext);
+    : await classifyToolIntent(latestUserContent, previousAssistantContext, onDecisionUsed);
   const hasComposioIntent =
     isSpecialtyAgent ||
     documentIntent ||
@@ -2317,6 +2318,7 @@ function createResearchResponse(
           (sites) => {
             send({ type: "sites", sites });
           },
+          () => send({ type: "planning" }),
           abortController.signal,
           historyId,
           persistGeneratedFiles,

@@ -1123,6 +1123,7 @@ function isPendingAppAction(value: unknown): value is PendingAppAction {
 async function readResearchResponse(
   response: Response,
   onSites: (sites: string[]) => void,
+  onDecisionUsed: () => void,
 ): Promise<ChatResponsePayload> {
   const reader = response.body?.getReader();
   if (!reader) throw new Error("The research response stream is unavailable.");
@@ -1145,6 +1146,8 @@ async function readResearchResponse(
     const event = parsed as Record<string, unknown>;
     if (event.type === "sites" && Array.isArray(event.sites)) {
       onSites(event.sites.filter((site): site is string => typeof site === "string"));
+    } else if (event.type === "planning") {
+      onDecisionUsed();
     } else if (event.type === "complete") {
       if (typeof event.payload !== "object" || event.payload === null || Array.isArray(event.payload)) {
         throw new Error("The research response did not include a valid reply.");
@@ -1392,6 +1395,7 @@ function NeutronStarLoader() {
 }
 
 type CodeGenerationStatus = "queued" | "running";
+type DecisionThinkingState = "planning" | "analysed";
 
 function getCodeGenerationStatus(value: unknown): CodeGenerationStatus | null {
   if (typeof value !== "object" || value === null || Array.isArray(value) || !("status" in value)) {
@@ -1405,11 +1409,13 @@ function AgentThinkingTasks({
   isCoding,
   thinkMode,
   codeGenerationStatus,
+  decisionThinkingState,
 }: {
   currentTask: number;
   isCoding: boolean;
   thinkMode: boolean;
   codeGenerationStatus?: CodeGenerationStatus;
+  decisionThinkingState?: DecisionThinkingState;
 }) {
   const tasks = isCoding
     ? thinkMode
@@ -1418,11 +1424,15 @@ function AgentThinkingTasks({
     : thinkMode
       ? ["Analysing", "Thinking", "Analysed"]
       : ["Analysing", "Analysed"];
-  const task = codeGenerationStatus === "queued"
+  const task = decisionThinkingState === "planning"
+    ? "Planning"
+    : codeGenerationStatus === "queued"
     ? "Queued for project build"
     : codeGenerationStatus === "running"
       ? "Building in E2B"
-      : tasks[Math.min(currentTask, tasks.length - 1)];
+      : decisionThinkingState === "analysed"
+        ? "Analysed"
+        : tasks[Math.min(currentTask, tasks.length - 1)];
   return (
     <span className="agent-thinking-tasks" aria-live="polite">
       <span key={task} className="agent-thinking-task">
@@ -1587,6 +1597,9 @@ export default function ChatWindow() {
   const [thinkingTaskIndex, setThinkingTaskIndex] = useState(0);
   const [codeGenerationStatusByHistory, setCodeGenerationStatusByHistory] =
     useState<Record<string, CodeGenerationStatus>>({});
+  const [decisionThinkingByHistory, setDecisionThinkingByHistory] =
+    useState<Record<string, DecisionThinkingState>>({});
+  const decisionThinkingTimeoutsRef = useRef(new Map<string, number>());
 
   useEffect(() => {
     if (!isGeneratingImage) {
@@ -1611,6 +1624,13 @@ export default function ChatWindow() {
 
     return () => window.clearInterval(taskInterval);
   }, [isShowingThinkingTasks, thinkingTaskCount]);
+
+  useEffect(() => () => {
+    decisionThinkingTimeoutsRef.current.forEach((timeoutId) => {
+      window.clearTimeout(timeoutId);
+    });
+    decisionThinkingTimeoutsRef.current.clear();
+  }, []);
 
   const isRecordingRef = useRef(false);
   const isStartingRecordingRef = useRef(false);
@@ -2863,6 +2883,37 @@ export default function ChatWindow() {
     setGeneratingImageHistoryIds(next);
   }
 
+  function markDecisionPlanning(historyId: string) {
+    const existingTimeout = decisionThinkingTimeoutsRef.current.get(historyId);
+    if (existingTimeout !== undefined) window.clearTimeout(existingTimeout);
+    setDecisionThinkingByHistory((previous) => ({
+      ...previous,
+      [historyId]: "planning",
+    }));
+    const timeoutId = window.setTimeout(() => {
+      setDecisionThinkingByHistory((previous) => ({
+        ...previous,
+        [historyId]: "analysed",
+      }));
+      decisionThinkingTimeoutsRef.current.delete(historyId);
+    }, 1_200);
+    decisionThinkingTimeoutsRef.current.set(historyId, timeoutId);
+  }
+
+  function clearDecisionPlanning(historyId: string) {
+    const existingTimeout = decisionThinkingTimeoutsRef.current.get(historyId);
+    if (existingTimeout !== undefined) {
+      window.clearTimeout(existingTimeout);
+      decisionThinkingTimeoutsRef.current.delete(historyId);
+    }
+    setDecisionThinkingByHistory((previous) => {
+      if (!(historyId in previous)) return previous;
+      const next = { ...previous };
+      delete next[historyId];
+      return next;
+    });
+  }
+
   async function generateConversationTitle(
     historyId: string,
     conversationMessages: Message[],
@@ -3155,6 +3206,14 @@ export default function ChatWindow() {
       setShowImageLoginPrompt(true);
       return;
     }
+    const requestFile = imageEditReference ? null : hasSession ? pendingFile : null;
+    const shouldAttemptAutomaticCodeGeneration =
+      sourceCode === undefined &&
+      requestPromptAction === "code" &&
+      activeAgent === "teller" &&
+      isAuthenticated &&
+      !isIncognito &&
+      !requestFile;
     if (
       sourceCode === undefined &&
       monthlyChatCount >= usageLimit &&
@@ -3163,6 +3222,7 @@ export default function ChatWindow() {
     const requestHistoryId = activeHistoryIdRef.current;
     if (!requestHistoryId) return;
     if (requestHistoryId && loadingHistoryIdsRef.current.has(requestHistoryId)) return;
+    clearDecisionPlanning(requestHistoryId);
     const requestAgent = activeAgent;
     const automaticallyEnabledThinkMode = !thinkMode &&
       monthlyChatCount + THINK_MODE_USAGE_COST <= usageLimit &&
@@ -3176,7 +3236,7 @@ export default function ChatWindow() {
     const thinkUsageLimitMessage = "Think mode uses two chats per response. Turn it off or upgrade your plan to continue.";
     const requestController = new AbortController();
     let requestTimedOut = false;
-    const requestWatchdogMs = sourceCode !== undefined
+    const requestWatchdogMs = sourceCode !== undefined || shouldAttemptAutomaticCodeGeneration
       ? 30 * 60 * 1000
       : 5 * 60 * 1000;
     const requestWatchdog = window.setTimeout(() => {
@@ -3193,7 +3253,6 @@ export default function ChatWindow() {
     }, requestWatchdogMs);
     requestControllersRef.current.set(requestHistoryId, requestController);
     setResearchSitesByHistory((previous) => ({ ...previous, [requestHistoryId]: [] }));
-    const requestFile = imageEditReference ? null : hasSession ? pendingFile : null;
     autoScrollToThinkingHistoryRef.current = requestHistoryId;
     const markUnreadIfInactive = () => {
       if (document.visibilityState === "visible" && activeHistoryIdRef.current === requestHistoryId) return;
@@ -3357,11 +3416,155 @@ export default function ChatWindow() {
               ...previous,
               [requestHistoryId]: sites,
             }));
-          })
+          }, () => markDecisionPlanning(requestHistoryId))
         : await response.json() as ChatResponsePayload;
       if (!response.ok) throw new Error(data.error || "Teller could not complete that request.");
       return data;
     };
+    const runCodeGeneration = async (automatic: boolean, projectSourceCode?: string) => {
+      let token = await getAccessTokenSilently();
+      const sendCodeRequest = (accessToken: string) => fetch("/api/code-generator", {
+        method: "POST",
+        signal: requestController.signal,
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          prompt: submittedMessage,
+          agent: requestAgent,
+          historyId: requestHistoryId,
+          ...(automatic ? { automatic: true } : { sourceCode: projectSourceCode }),
+        }),
+      });
+      const sendCodeStatusRequest = (jobId: string, accessToken: string) => fetch(
+        `/api/code-generator?jobId=${encodeURIComponent(jobId)}`,
+        {
+          headers: { Authorization: `Bearer ${accessToken}` },
+          cache: "no-store",
+          signal: requestController.signal,
+        },
+      );
+      const sendAuthorizedCodeRequest = async (send: (accessToken: string) => Promise<Response>) => {
+        let response = await send(token);
+        if (response.status === 401) {
+          token = await getAccessTokenSilently({ cacheMode: "off" });
+          response = await send(token);
+        }
+        return response;
+      };
+      let response = await sendAuthorizedCodeRequest(sendCodeRequest);
+      if (automatic && response.status !== 202) {
+        const result: unknown = await response.json();
+        if (
+          response.ok &&
+          typeof result === "object" &&
+          result !== null &&
+          !Array.isArray(result) &&
+          "strategy" in result &&
+          result.strategy === "SHOW_CODE"
+        ) {
+          if ("decisionUsed" in result && result.decisionUsed === true) {
+            markDecisionPlanning(requestHistoryId);
+          }
+          return false;
+        }
+        const errorMessage =
+          typeof result === "object" &&
+          result !== null &&
+          !Array.isArray(result) &&
+          "error" in result &&
+          typeof result.error === "string"
+            ? result.error
+            : "Could not decide how to handle this code request.";
+        throw new Error(errorMessage);
+      }
+      if (response.status === 202) {
+        const queuedResult: unknown = await response.json();
+        if (
+          typeof queuedResult === "object" &&
+          queuedResult !== null &&
+          !Array.isArray(queuedResult) &&
+          "decisionUsed" in queuedResult &&
+          queuedResult.decisionUsed === true
+        ) {
+          markDecisionPlanning(requestHistoryId);
+        }
+        const initialStatus = getCodeGenerationStatus(queuedResult) || "queued";
+        setCodeGenerationStatusByHistory((previous) => ({
+          ...previous,
+          [requestHistoryId]: initialStatus,
+        }));
+        const jobId =
+          typeof queuedResult === "object" &&
+          queuedResult !== null &&
+          !Array.isArray(queuedResult) &&
+          "jobId" in queuedResult &&
+          typeof queuedResult.jobId === "string"
+            ? queuedResult.jobId
+            : "";
+        if (!jobId) throw new Error("The project generation job was not queued correctly.");
+        do {
+          await new Promise<void>((resolve) => window.setTimeout(resolve, 2_500));
+          requestController.signal.throwIfAborted();
+          response = await sendAuthorizedCodeRequest(
+            (accessToken) => sendCodeStatusRequest(jobId, accessToken),
+          );
+          if (response.status === 202) {
+            const statusResult: unknown = await response.json();
+            const status = getCodeGenerationStatus(statusResult);
+            if (status) {
+              setCodeGenerationStatusByHistory((previous) => ({
+                ...previous,
+                [requestHistoryId]: status,
+              }));
+            }
+          }
+        } while (response.status === 202);
+      }
+      if (!response.ok) {
+        const result: unknown = await response.json();
+        const errorMessage =
+          typeof result === "object" &&
+          result !== null &&
+          !Array.isArray(result) &&
+          "error" in result &&
+          typeof result.error === "string"
+          ? result.error
+          : "Could not generate the project.";
+        throw new Error(errorMessage);
+      }
+      const archive = await response.blob();
+      if (!archive.size) throw new Error("The generated ZIP archive was empty.");
+      const fileName =
+        response.headers.get("Content-Disposition")?.match(/filename="([^"]+)"/i)?.[1] ||
+        "generated-project.zip";
+      const fileId = response.headers.get("X-Project-File-Id");
+      if (!fileId) throw new Error("The generated ZIP was not saved to File history.");
+      const projectVerification = parseProjectVerificationHeader(
+        response.headers.get("X-Project-Verification"),
+      );
+      const assistantMessage: Message = {
+        role: "assistant",
+        content: decodeURIComponent(response.headers.get("X-Project-Message") || "") ||
+          "Your project is ready to download.",
+        createdAt: Date.now(),
+        file: null,
+        documentFiles: [{
+          id: fileId,
+          fileName,
+          contentType: "application/zip",
+          fileSize: archive.size,
+          projectVerification,
+        }],
+      };
+      const nextMessages = [...updatedMessages, assistantMessage];
+      if (activeHistoryIdRef.current === requestHistoryId) setMessages(nextMessages);
+      updateHistoryMessages(requestHistoryId, nextMessages, { agent: "teller" });
+      markUnreadIfInactive();
+      return true;
+    };
+
     try {
       if (sourceCode !== undefined) {
         if (requestAgent !== "teller") {
@@ -3376,115 +3579,10 @@ export default function ChatWindow() {
         if (isIncognito) {
           throw new Error("Project ZIPs are saved to File history, so generation is unavailable in Incognito chats.");
         }
-        let token = await getAccessTokenSilently();
-        const sendCodeRequest = (accessToken: string) => fetch("/api/code-generator", {
-          method: "POST",
-          signal: requestController.signal,
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            prompt: submittedMessage,
-            agent: requestAgent,
-            historyId: requestHistoryId,
-            ...(sourceCode !== undefined ? { sourceCode } : {}),
-          }),
-        });
-        const sendCodeStatusRequest = (jobId: string, accessToken: string) => fetch(
-          `/api/code-generator?jobId=${encodeURIComponent(jobId)}`,
-          {
-            headers: { Authorization: `Bearer ${accessToken}` },
-            cache: "no-store",
-            signal: requestController.signal,
-          },
-        );
-        const sendAuthorizedCodeRequest = async (send: (accessToken: string) => Promise<Response>) => {
-          let response = await send(token);
-          if (response.status === 401) {
-            token = await getAccessTokenSilently({ cacheMode: "off" });
-            response = await send(token);
-          }
-          return response;
-        };
-        let response = await sendAuthorizedCodeRequest(sendCodeRequest);
-        if (response.status === 202) {
-          const queuedResult: unknown = await response.json();
-          const initialStatus = getCodeGenerationStatus(queuedResult) || "queued";
-          setCodeGenerationStatusByHistory((previous) => ({
-            ...previous,
-            [requestHistoryId]: initialStatus,
-          }));
-          const jobId =
-            typeof queuedResult === "object" &&
-            queuedResult !== null &&
-            !Array.isArray(queuedResult) &&
-            "jobId" in queuedResult &&
-            typeof queuedResult.jobId === "string"
-              ? queuedResult.jobId
-              : "";
-          if (!jobId) throw new Error("The project generation job was not queued correctly.");
-          do {
-            await new Promise<void>((resolve) => window.setTimeout(resolve, 2_500));
-            requestController.signal.throwIfAborted();
-            response = await sendAuthorizedCodeRequest(
-              (accessToken) => sendCodeStatusRequest(jobId, accessToken),
-            );
-            if (response.status === 202) {
-              const statusResult: unknown = await response.json();
-              const status = getCodeGenerationStatus(statusResult);
-              if (status) {
-                setCodeGenerationStatusByHistory((previous) => ({
-                  ...previous,
-                  [requestHistoryId]: status,
-                }));
-              }
-            }
-          } while (response.status === 202);
-        }
-        if (!response.ok) {
-          const result: unknown = await response.json();
-          const errorMessage =
-            typeof result === "object" &&
-            result !== null &&
-            !Array.isArray(result) &&
-            "error" in result &&
-            typeof result.error === "string"
-            ? result.error
-            : "Could not generate the project.";
-          throw new Error(errorMessage);
-        }
-        const archive = await response.blob();
-        if (!archive.size) throw new Error("The generated ZIP archive was empty.");
-        const fileName =
-          response.headers.get("Content-Disposition")?.match(/filename="([^"]+)"/i)?.[1] ||
-          "generated-project.zip";
-        const fileId = response.headers.get("X-Project-File-Id");
-        if (!fileId) throw new Error("The generated ZIP was not saved to File history.");
-        const projectVerification = parseProjectVerificationHeader(
-          response.headers.get("X-Project-Verification"),
-        );
-        const download = { fileId, fileName };
-        const assistantMessage: Message = {
-          role: "assistant",
-          content: decodeURIComponent(response.headers.get("X-Project-Message") || "") ||
-            "Your project is ready to download.",
-          createdAt: Date.now(),
-          file: null,
-          documentFiles: [{
-            id: fileId,
-            fileName,
-            contentType: "application/zip",
-            fileSize: archive.size,
-            projectVerification,
-          }],
-        };
-        const nextMessages = [...updatedMessages, assistantMessage];
-        if (activeHistoryIdRef.current === requestHistoryId) setMessages(nextMessages);
-        updateHistoryMessages(requestHistoryId, nextMessages, { agent: "teller" });
-        markUnreadIfInactive();
+        await runCodeGeneration(false, sourceCode);
         return;
       }
+      if (shouldAttemptAutomaticCodeGeneration && await runCodeGeneration(true)) return;
 
       const hasImageUpload = Boolean(requestFile?.type.startsWith("image/"));
       const currentVisualDirection = extractVisualDetails(userMessage.content);
@@ -3517,6 +3615,7 @@ export default function ChatWindow() {
         requestPromptAction === "image";
       let classifiedImageIntent = false;
       let classifiedOtherIntent = false;
+      let imageDecisionUsed = false;
       let imageIntentClassificationFailed = false;
       const useImageIntentHeuristic = (
         !isAuthenticated ||
@@ -3576,6 +3675,9 @@ export default function ChatWindow() {
             classifiedImageIntent = classificationData.isImageGenerationIntent;
             classifiedOtherIntent = "hasOtherIntent" in classificationData &&
               classificationData.hasOtherIntent === true;
+            imageDecisionUsed = "decisionUsed" in classificationData &&
+              classificationData.decisionUsed === true;
+            if (imageDecisionUsed) markDecisionPlanning(requestHistoryId);
           } else {
             imageIntentClassificationFailed = true;
           }
@@ -3618,6 +3720,9 @@ export default function ChatWindow() {
       }
 
       if (shouldGenerateImage) {
+        if (imageDecisionUsed) {
+          await new Promise<void>((resolve) => window.setTimeout(resolve, 1_500));
+        }
         const imagePrompt = currentVisualDirection ||
           (shouldCreateImageVariation
             ? [
@@ -3819,7 +3924,7 @@ export default function ChatWindow() {
         delete next[requestHistoryId];
         return next;
       });
-      if (sourceCode !== undefined) {
+      if (sourceCode !== undefined || shouldAttemptAutomaticCodeGeneration) {
         setCodeGenerationStatusByHistory((previous) => {
           if (!(requestHistoryId in previous)) return previous;
           const next = { ...previous };
@@ -5882,6 +5987,11 @@ export default function ChatWindow() {
                       codeGenerationStatus={
                         activeHistoryId
                           ? codeGenerationStatusByHistory[activeHistoryId]
+                          : undefined
+                      }
+                      decisionThinkingState={
+                        activeHistoryId
+                          ? decisionThinkingByHistory[activeHistoryId]
                           : undefined
                       }
                     />
