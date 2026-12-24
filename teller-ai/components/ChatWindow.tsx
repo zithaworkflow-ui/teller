@@ -1626,7 +1626,15 @@ export default function ChatWindow() {
   const [historySearchQuery, setHistorySearchQuery] = useState("");
   const [isImageHistoryOpen, setIsImageHistoryOpen] = useState(false);
   const [isToolsOpen, setIsToolsOpen] = useState(false);
-  const [integrationToolkits, setIntegrationToolkits] = useState<IntegrationToolkit[]>([]);
+  const [integrationToolkits, setIntegrationToolkits] = useState<IntegrationToolkit[]>(() => {
+    if (typeof window === "undefined") return [];
+    try {
+      const cached = JSON.parse(window.localStorage.getItem("grope-integration-toolkits") || "[]");
+      return Array.isArray(cached) ? cached as IntegrationToolkit[] : [];
+    } catch {
+      return [];
+    }
+  });
   const [isLoadingIntegrations, setIsLoadingIntegrations] = useState(false);
   const [integrationError, setIntegrationError] = useState("");
   const [integrationSearchQuery, setIntegrationSearchQuery] = useState("");
@@ -2177,7 +2185,7 @@ export default function ChatWindow() {
   }, [getAccessTokenSilently, histories, isAuthenticated, isIncognito]);
 
   useEffect(() => {
-    if (!isToolsOpen || isAuthLoading || !isAuthenticated) return;
+    if (isAuthLoading || !isAuthenticated) return;
     let cancelled = false;
     setIsLoadingIntegrations(true);
     setIntegrationError("");
@@ -2210,6 +2218,14 @@ export default function ChatWindow() {
                 : toolkit
             )),
           );
+          try {
+            window.localStorage.setItem(
+              "grope-integration-toolkits",
+              JSON.stringify(data.toolkits),
+            );
+          } catch {
+            // The tools page should still work when local storage is unavailable.
+          }
         }
       } catch (error) {
         if (!cancelled) {
@@ -2227,7 +2243,7 @@ export default function ChatWindow() {
     return () => {
       cancelled = true;
     };
-  }, [getAccessTokenSilently, integrationRefreshKey, isAuthenticated, isAuthLoading, isToolsOpen]);
+  }, [getAccessTokenSilently, integrationRefreshKey, isAuthenticated, isAuthLoading]);
 
   function switchMode(mode: AgentMode) {
     if (isIncognito) return;
@@ -5063,12 +5079,7 @@ export default function ChatWindow() {
                     </section>
                   )}
 
-                  {isLoadingIntegrations && integrationToolkits.length === 0 ? (
-                    <div className="flex items-center justify-center gap-2 py-16 text-neutral-400" role="status">
-                      <LoaderCircle size={18} className="animate-spin" aria-hidden="true" />
-                      Loading app integrations...
-                    </div>
-                  ) : integrationToolkits.length === 0 && !integrationError ? (
+                  {integrationToolkits.length === 0 && !isLoadingIntegrations && !integrationError ? (
                     <p className="rounded-xl border border-dashed border-neutral-700 px-4 py-16 text-center text-neutral-400">
                       No app integrations are currently available.
                     </p>
