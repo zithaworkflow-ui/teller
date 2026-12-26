@@ -1,4 +1,4 @@
-import { callNvidiaDecision } from "@/lib/nvidia-decision";
+import { callCloudflareDecision } from "@/lib/cloudflare-decision";
 import type { CodeIntent } from "@/lib/code-intent-heuristic";
 
 export { inferCodeIntentHeuristic } from "@/lib/code-intent-heuristic";
@@ -62,7 +62,7 @@ export async function classifyCodeIntent(prompt: string): Promise<CodeIntentResu
   if (!prompt.trim()) return { intent: "CODE_HELP", decisionUsed: false };
 
   try {
-    const response = await callNvidiaDecision({
+    const response = await callCloudflareDecision({
       state: prompt,
       questions: {
         strategy: {

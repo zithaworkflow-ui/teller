@@ -3,7 +3,7 @@ import { codeGenerationTools } from "@/lib/code-generation-tools";
 import { formatCodingSkills, selectCodingSkills } from "@/lib/coding-skills";
 import type { CodeProjectVerification } from "@/lib/code-generation-types";
 import { buildE2BToolchainCommand, createE2BSandbox } from "@/lib/e2b-sandbox";
-import { getNvidiaChatConfig } from "@/lib/nvidia-ai";
+import { getCloudflareAIConfig } from "@/lib/cloudflare-ai";
 
 const PROJECT_DIRECTORY = "/home/user/project";
 const MAX_FILE_COUNT = 100;
@@ -157,11 +157,11 @@ export async function generateCodeProject(
   sourceCode: string | null,
   signal: AbortSignal,
 ) {
-  const nvidiaConfig = getNvidiaChatConfig();
+  const cloudflareConfig = getCloudflareAIConfig();
   const codingSkills = formatCodingSkills(selectCodingSkills(prompt, sourceCode));
   const openai = new OpenAI({
-    apiKey: nvidiaConfig.apiKey,
-    baseURL: process.env.NVIDIA_OPENAI_BASE_URL?.trim() || "https://integrate.api.nvidia.com/v1",
+    apiKey: cloudflareConfig.apiToken,
+    baseURL: `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(cloudflareConfig.accountId)}/ai/v1`,
     timeout: 240_000,
     maxRetries: 1,
   });
@@ -243,7 +243,7 @@ export async function generateCodeProject(
     for (let turn = 0; turn < MAX_TURNS; turn += 1) {
       signal.throwIfAborted();
       const response = await openai.chat.completions.create({
-        model: process.env.NVIDIA_CODE_MODEL?.trim() || nvidiaConfig.model,
+        model: process.env.CLOUDFLARE_CODE_MODEL?.trim() || cloudflareConfig.model,
         messages,
         tools: codeGenerationTools,
         tool_choice: "auto",
@@ -251,7 +251,7 @@ export async function generateCodeProject(
         max_tokens: 8_192,
       }, { signal });
       const assistantMessage = response.choices[0]?.message;
-      if (!assistantMessage) throw new Error("NVIDIA returned an empty code-generation response.");
+      if (!assistantMessage) throw new Error("Cloudflare returned an empty code-generation response.");
       messages.push(assistantMessage);
 
       if (!assistantMessage.tool_calls?.length) {

@@ -1,4 +1,4 @@
-import { callNvidiaDecision } from "@/lib/nvidia-decision";
+import { callCloudflareDecision } from "@/lib/cloudflare-decision";
 
 export type ToolIntent =
   | "CHAT_ONLY"
@@ -102,7 +102,7 @@ export async function classifyToolIntent(
     : prompt;
   const heuristicIntent = inferToolIntentHeuristic(classificationContext);
   try {
-    const response = await callNvidiaDecision({
+    const response = await callCloudflareDecision({
       state: classificationContext,
       questions: {
         route: {

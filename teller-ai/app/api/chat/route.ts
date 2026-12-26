@@ -9,9 +9,9 @@ import {
   type TellerAIMessage,
   type TellerToolCall,
 } from "@/lib/ai";
-import { hasNvidiaChatProvider } from "@/lib/nvidia-chat";
-import { getNvidiaComposioDiscoveryModel } from "@/lib/nvidia-ai";
-import { analyzeImageWithNvidia } from "@/lib/nvidia-image";
+import { hasCloudflareChatProvider } from "@/lib/cloudflare-chat";
+import { CLOUDFLARE_DEFAULT_CHAT_MODEL } from "@/lib/cloudflare-ai";
+import { analyzeImageWithCloudflare } from "@/lib/cloudflare-image";
 import {
   inferDocumentIntent,
   requestsImagesInDocument,
@@ -426,7 +426,7 @@ function isRetryableModelError(error: unknown) {
         statusCode === 425 ||
         statusCode === 429 ||
         (statusCode >= 500 && statusCode <= 599))) ||
-    /NVIDIA chat request failed \((?:408|409|425|429|5\d\d)\)/i.test(message) ||
+    /Cloudflare chat request failed \((?:408|409|425|429|5\d\d)\)/i.test(message) ||
     /\b(?:fetch failed|network error|ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket hang up)\b/i.test(message);
 }
 
@@ -1390,7 +1390,9 @@ async function runParallelResearch(
           userMemory,
           ...(isComposioDiscoveryTurn
             ? {
-                model: getNvidiaComposioDiscoveryModel(),
+                model: process.env.CLOUDFLARE_COMPOSIO_DISCOVERY_MODEL?.trim() ||
+                  process.env.CLOUDFLARE_CLASSIFIER_MODEL?.trim() ||
+                  CLOUDFLARE_DEFAULT_CHAT_MODEL,
                 toolChoice: "required" as const,
               }
             : {}),
@@ -1443,7 +1445,7 @@ async function runParallelResearch(
                     ...(!isSpecialtyAgent
                       ? ["For document and file requests, search the user's current Tools-page app catalog for matching actions."]
                       : []),
-                    "Do not execute actions or write the final response; the NVIDIA chat model will continue after receiving your discovery results.",
+                    "Do not execute actions or write the final response; the Cloudflare chat model will continue after receiving your discovery results.",
                   ].join(" "),
                 ]
               : []),
@@ -2251,8 +2253,8 @@ async function runParallelResearch(
 }
 
 function getChatStreamErrorMessage(error: unknown) {
-  if (!process.env.NVIDIA_API_KEY) {
-    return "The primary Teller agent is unavailable because the server is missing NVIDIA_API_KEY.";
+  if (!hasCloudflareChatProvider()) {
+    return "The primary Teller agent is unavailable because the Cloudflare AI credentials are missing.";
   }
   if (error instanceof PowerPointMcpError) {
     return "The PowerPoint presentation could not be read or processed. Check the PowerPoint MCP configuration and try again.";
@@ -2630,12 +2632,10 @@ export async function POST(req: Request) {
     if (hasImage && typeof latestMessage.content !== "string") {
       return NextResponse.json({ error: "Add a question about the uploaded image." }, { status: 400 });
     }
-    if (hasImage
-      ? !process.env.NVIDIA_API_KEY
-      : !hasNvidiaChatProvider()) {
+    if (!hasCloudflareChatProvider()) {
       return NextResponse.json(
         { error: hasImage
-          ? "NVIDIA image analysis is not configured on the server."
+          ? "Cloudflare image analysis is not configured on the server."
           : "Chat AI is not configured on the server." },
         { status: 503 },
       );
@@ -2792,7 +2792,7 @@ export async function POST(req: Request) {
         const imageQuestion = recentContext
           ? `Conversation context:\n${recentContext}\n\nQuestion about the current image:\n${latestMessage.content}`
           : latestMessage.content;
-        reply = await analyzeImageWithNvidia(
+        reply = await analyzeImageWithCloudflare(
           imageQuestion,
           imageDataUrl,
           country,
@@ -2802,7 +2802,7 @@ export async function POST(req: Request) {
           thinkOutputTokenLimit,
         );
       } catch (error) {
-        console.error("NVIDIA image analysis error:", error);
+        console.error("Cloudflare image analysis error:", error);
         return NextResponse.json(
           { error: "Image analysis failed. Please try again." },
           { status: 502 },

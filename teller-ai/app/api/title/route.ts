@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
-import { callNvidiaModelCompletion } from "@/lib/nvidia-chat";
-import { NVIDIA_DEFAULT_CHAT_MODEL } from "@/lib/nvidia-ai";
+import { callCloudflareModelCompletion } from "@/lib/cloudflare-chat";
+import { CLOUDFLARE_DEFAULT_CHAT_MODEL } from "@/lib/cloudflare-ai";
 
 export async function POST(req: Request) {
   try {
@@ -29,7 +29,7 @@ export async function POST(req: Request) {
     }
     const titleContext = userPrompts.join("\n");
 
-    const titleResult = await callNvidiaModelCompletion<{
+    const titleResult = await callCloudflareModelCompletion<{
       choices?: { message?: { content?: string | null } }[];
     }>({
       max_tokens: 64,
@@ -46,9 +46,9 @@ export async function POST(req: Request) {
         { role: "user", content: titleContext },
       ],
       temperature: 0.2,
-    }, process.env.NVIDIA_TITLE_MODEL?.trim() ||
-      process.env.NVIDIA_CHAT_MODEL?.trim() ||
-      NVIDIA_DEFAULT_CHAT_MODEL);
+    }, process.env.CLOUDFLARE_TITLE_MODEL?.trim() ||
+      process.env.CLOUDFLARE_CHAT_MODEL?.trim() ||
+      CLOUDFLARE_DEFAULT_CHAT_MODEL);
 
     const title = (titleResult.choices?.[0]?.message?.content || "")
       .split(/\r?\n/)[0]

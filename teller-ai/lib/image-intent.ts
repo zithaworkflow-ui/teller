@@ -1,6 +1,6 @@
-import { callNvidiaModelCompletion } from "@/lib/nvidia-chat";
-import { callNvidiaDecision } from "@/lib/nvidia-decision";
-import { NVIDIA_KIMI_K3_1_PRO_MODEL } from "@/lib/nvidia-ai";
+import { callCloudflareModelCompletion } from "@/lib/cloudflare-chat";
+import { callCloudflareDecision } from "@/lib/cloudflare-decision";
+import { CLOUDFLARE_DEFAULT_CHAT_MODEL } from "@/lib/cloudflare-ai";
 
 type ChatCompletionResponse = {
   choices?: Array<{
@@ -41,7 +41,7 @@ export async function classifyImageGenerationIntent(
 ) {
   let decisionUsed = false;
   try {
-    const decisionResponse = await callNvidiaDecision({
+    const decisionResponse = await callCloudflareDecision({
       state: `Reference image provided: ${hasReferenceImage ? "yes" : "no"}\nUser request:\n${prompt}`,
       questions: {
         intent: {
@@ -70,7 +70,7 @@ export async function classifyImageGenerationIntent(
     console.warn("Nemotron image-intent decision unavailable; using the existing classifier:", error);
   }
 
-  const response = await callNvidiaModelCompletion<ChatCompletionResponse>({
+  const response = await callCloudflareModelCompletion<ChatCompletionResponse>({
     messages: [
       {
         role: "system",
@@ -94,7 +94,7 @@ export async function classifyImageGenerationIntent(
     temperature: 0,
     max_tokens: 256,
     stream: false,
-  }, process.env.NVIDIA_CLASSIFIER_MODEL?.trim() || NVIDIA_KIMI_K3_1_PRO_MODEL);
+  }, process.env.CLOUDFLARE_CLASSIFIER_MODEL?.trim() || CLOUDFLARE_DEFAULT_CHAT_MODEL);
 
   const content = response.choices?.[0]?.message?.content;
   const classification = typeof content === "string"

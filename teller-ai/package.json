@@ -25,6 +25,7 @@
     "@capacitor/cli": "^8.5.2",
     "@capacitor/core": "^8.5.2",
     "@documentero/mcp": "^0.1.2",
+    "cloudflare": "^5",
     "@modelcontextprotocol/sdk": "^1.29.0",
     "@paypal/paypal-server-sdk": "^1.0.0",
     "@supabase/supabase-js": "^2.112.4",

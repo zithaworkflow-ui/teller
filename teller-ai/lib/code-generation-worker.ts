@@ -95,8 +95,8 @@ async function runLoop() {
 
 export function startCodeGenerationWorker() {
   if (workerLoop) return;
-  if (!process.env.NVIDIA_API_KEY) {
-    throw new Error("NVIDIA_API_KEY is not configured for code generation.");
+  if (!process.env.CLOUDFLARE_ACCOUNT_ID || !process.env.CLOUDFLARE_API_TOKEN) {
+    throw new Error("Cloudflare AI credentials are not configured for code generation.");
   }
   getE2BApiKey();
   stopping = false;
