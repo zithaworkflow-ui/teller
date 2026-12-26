@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getAuthenticatedUserId } from "@/lib/auth0-auth";
-import { callCloudflareModel } from "@/lib/cloudflare-ai";
+import { callCloudflareModel, getCloudflareAIConfig } from "@/lib/cloudflare-ai";
 import { CLOUDFLARE_DEFAULT_TRANSCRIPTION_MODEL } from "@/lib/cloudflare-ai";
 
 export const runtime = "nodejs";
@@ -38,7 +38,9 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Sign in to use voice input." }, { status: 401 });
   }
 
-  if (!process.env.CLOUDFLARE_ACCOUNT_ID || !process.env.CLOUDFLARE_API_TOKEN) {
+  try {
+    getCloudflareAIConfig();
+  } catch {
     return NextResponse.json({ error: "Voice transcription is not configured." }, { status: 503 });
   }
 

@@ -8,6 +8,7 @@ import {
 } from "@/lib/postgres";
 import { generateCodeProject } from "@/lib/code-generation-runner";
 import { getE2BApiKey } from "@/lib/e2b-sandbox";
+import { getCloudflareAIConfig } from "@/lib/cloudflare-ai";
 
 const workerId = randomUUID();
 const POLL_INTERVAL_MS = 3_000;
@@ -95,9 +96,7 @@ async function runLoop() {
 
 export function startCodeGenerationWorker() {
   if (workerLoop) return;
-  if (!process.env.CLOUDFLARE_ACCOUNT_ID || !process.env.CLOUDFLARE_API_TOKEN) {
-    throw new Error("Cloudflare AI credentials are not configured for code generation.");
-  }
+  getCloudflareAIConfig();
   getE2BApiKey();
   stopping = false;
   console.info(`Code-generation worker ${workerId} started in the web process.`);

@@ -1,5 +1,5 @@
 import sharp from "sharp";
-import { callCloudflareModel } from "@/lib/cloudflare-ai";
+import { callCloudflareModel, getCloudflareAIConfig } from "@/lib/cloudflare-ai";
 import { formatUserMemoryPrompt } from "@/lib/user-memory";
 import { THINK_MODE_SYSTEM_PROMPT } from "@/lib/ai";
 import { callCloudflareModel } from "@/lib/cloudflare-ai";
@@ -90,10 +90,12 @@ function getImageMediaType(bytes: Buffer, contentType: string) {
 }
 
 export function isCloudflareImageGenerationConfigured() {
-  return Boolean(
-    process.env.CLOUDFLARE_ACCOUNT_ID?.trim() &&
-    process.env.CLOUDFLARE_API_TOKEN?.trim(),
-  );
+  try {
+    getCloudflareAIConfig();
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export async function prepareImageForAnalysis(imageBytes: Buffer) {
@@ -111,11 +113,7 @@ export async function generateImageWithCloudflare(
   referenceImage?: { bytes: Buffer; mediaType: string },
   signal?: AbortSignal,
 ) {
-  const accountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim();
-  const apiToken = process.env.CLOUDFLARE_API_TOKEN?.trim();
-  if (!accountId || !apiToken) {
-    throw new Error("Image generation is not configured on the server.");
-  }
+  const { accountId, apiToken } = getCloudflareAIConfig();
 
   const { width, height } = getImageDimensions(resolution);
   const normalizedPrompt = normalizePrompt(prompt);

@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { NextResponse } from "next/server";
 import { getAuthenticatedUserId } from "@/lib/auth0-auth";
-import { callCloudflareModel } from "@/lib/cloudflare-ai";
+import { callCloudflareModel, hasCloudflareChatProvider } from "@/lib/cloudflare-ai";
 import { synthesizeWithOpenRouter } from "@/lib/openrouter-tts";
 import { getSharedVoicePrompt, seedSharedVoicePromptIfMissing } from "@/lib/postgres";
 import { formatTextForSpeech, splitTextForSpeech } from "@/lib/voice-format";
@@ -60,9 +60,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Sign in to generate voice replies." }, { status: 401 });
     }
 
-    const cloudflareConfigured =
-      Boolean(process.env.CLOUDFLARE_ACCOUNT_ID?.trim()) &&
-      Boolean(process.env.CLOUDFLARE_API_TOKEN?.trim());
+    const cloudflareConfigured = hasCloudflareChatProvider();
     const openRouterApiKey = process.env.OPENROUTER_API_KEY?.trim();
     if (!cloudflareConfigured && !openRouterApiKey) {
       return NextResponse.json(
