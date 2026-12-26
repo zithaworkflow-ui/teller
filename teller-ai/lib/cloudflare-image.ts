@@ -2,9 +2,6 @@ import sharp from "sharp";
 import { callCloudflareModel, getCloudflareAIConfig } from "@/lib/cloudflare-ai";
 import { formatUserMemoryPrompt } from "@/lib/user-memory";
 import { THINK_MODE_SYSTEM_PROMPT } from "@/lib/ai";
-import { callCloudflareModel } from "@/lib/cloudflare-ai";
-import { formatUserMemoryPrompt } from "@/lib/user-memory";
-import { THINK_MODE_SYSTEM_PROMPT } from "@/lib/ai";
 
 const FLUX_IMAGE_GENERATION_MODEL = "@cf/black-forest-labs/flux-2-klein-4b";
 
