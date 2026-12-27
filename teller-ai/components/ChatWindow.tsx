@@ -153,6 +153,9 @@ type Message = {
   imageStoragePath?: string;
   imageReferenceDataUrl?: string;
   imageDescription?: string;
+  videoUrl?: string;
+  videoStoragePath?: string;
+  videoDescription?: string;
   codeAgentAnomalyId?: string;
   imageSearchResults?: SearchedImageResult[];
   file?: {
@@ -778,6 +781,15 @@ function isExplicitImageGenerationRequest(prompt: string) {
     ((generationAction.test(prompt) && IMAGE_ARTIFACT_PATTERN.test(prompt)) ||
       asksToDrawSubject ||
       requestsVisual);
+}
+
+const VIDEO_ARTIFACT_PATTERN =
+  /\b(?:video|clip|movie|animation|motion clip|reel|cinematic|footage)\b/i;
+
+function isExplicitVideoGenerationRequest(prompt: string) {
+  if (/\b(?:how to|how do i|how can i|write|draft|improve|refine)\b/i.test(prompt)) return false;
+  return /\b(?:create|generate|make|produce|render|animate)\b/i.test(prompt) &&
+    VIDEO_ARTIFACT_PATTERN.test(prompt);
 }
 
 function extractVisualDetails(content: string) {
@@ -2193,9 +2205,11 @@ export default function ChatWindow() {
             history: histories.map((history) => ({
               ...history,
               messages: history.messages.map((message) => (
-                message.imageStoragePath
-                  ? { ...message, imageUrl: undefined }
-                  : message
+                {
+                  ...message,
+                  ...(message.imageStoragePath ? { imageUrl: undefined } : {}),
+                  ...(message.videoStoragePath ? { videoUrl: undefined } : {}),
+                }
               )),
             })),
           }),
@@ -3100,6 +3114,61 @@ export default function ChatWindow() {
     return generatedImage;
   }
 
+  async function generateVideoForChat(
+    historyId: string,
+    prompt: string,
+    signal: AbortSignal,
+  ): Promise<Message> {
+    const token = isAuthenticated ? await getAccessTokenSilently() : null;
+    const response = await fetch("/api/videos/generate", {
+      method: "POST",
+      signal,
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({
+        prompt,
+        historyId,
+        duration: 6,
+        resolution: "1920x1080",
+        fps: 24,
+        generateAudio: true,
+      }),
+    });
+    const videoData = await response.json() as {
+      error?: unknown;
+      videoUrl?: unknown;
+      videoStoragePath?: unknown;
+      videoDescription?: unknown;
+    };
+    if (!response.ok) {
+      throw new Error(
+        typeof videoData.error === "string" ? videoData.error : "Video generation failed.",
+      );
+    }
+    if (
+      typeof videoData.videoUrl !== "string" ||
+      !/^data:video\/mp4;base64,[A-Za-z0-9+/]+={0,2}$/.test(videoData.videoUrl) ||
+      (videoData.videoStoragePath !== undefined &&
+        (typeof videoData.videoStoragePath !== "string" ||
+          !/^postgres:[0-9a-f-]{36}$/i.test(videoData.videoStoragePath))) ||
+      typeof videoData.videoDescription !== "string" ||
+      !videoData.videoDescription.trim()
+    ) {
+      throw new Error("The generated video could not be verified. Please try again.");
+    }
+    return {
+      role: "assistant",
+      content: "Here’s the video you asked for.",
+      videoUrl: videoData.videoUrl,
+      ...(typeof videoData.videoStoragePath === "string"
+        ? { videoStoragePath: videoData.videoStoragePath }
+        : {}),
+      videoDescription: videoData.videoDescription,
+    };
+  }
+
   async function attachImageTemplate(template: (typeof IMAGE_PROMPT_TEMPLATES)[number]) {
     setIsImageTemplateLoading(true);
     setSpeechError("");
@@ -3183,10 +3252,12 @@ export default function ChatWindow() {
     const documentIntent = inferDocumentIntent(submittedMessage);
     const explicitImageIntent = isExplicitImageGenerationRequest(submittedMessage) ||
       isImageModificationPrompt(submittedMessage);
+    const explicitVideoIntent = isExplicitVideoGenerationRequest(submittedMessage);
     const requestsImageGeneration = requestPromptAction === "image" ||
       explicitImageIntent ||
       (!documentIntent && isImageGenerationPrompt(submittedMessage));
-    if (authReady && !hasSession && activeAgent === "teller" && requestsImageGeneration) {
+    if (authReady && !hasSession && activeAgent === "teller" &&
+      (requestsImageGeneration || explicitVideoIntent)) {
       sessionStorage.setItem(PENDING_IMAGE_REQUEST_KEY, JSON.stringify({
         prompt: submittedMessage,
         promptAction: requestPromptAction,
@@ -3604,16 +3675,58 @@ export default function ChatWindow() {
         previousGeneratedImage && isImageVariationPrompt(userMessage.content),
       );
       const explicitImageIntent = isExplicitImageGenerationRequest(userMessage.content);
+      const explicitVideoIntent = isExplicitVideoGenerationRequest(userMessage.content);
       const documentIntent = inferDocumentIntent(userMessage.content);
       const shouldClassifyImageIntent = !documentIntent ||
         explicitImageIntent ||
         shouldEditGeneratedImage ||
         shouldCreateImageVariation ||
         requestPromptAction === "image";
+      const shouldSkipImageClassification = explicitVideoIntent;
       let classifiedImageIntent = false;
       let classifiedOtherIntent = false;
       let imageDecisionUsed = false;
       let imageIntentClassificationFailed = false;
+      let classifiedVideoIntent = explicitVideoIntent;
+      let classifiedVideoOtherIntent = false;
+      if (
+        requestAgent === "teller" &&
+        isAuthenticated &&
+        !explicitVideoIntent &&
+        userMessage.content.length <= 4000 &&
+        !requestFile
+      ) {
+        try {
+          const token = await getAccessTokenSilently();
+          const videoClassificationResponse = await fetch("/api/videos/classify", {
+            method: "POST",
+            signal: requestController.signal,
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({
+              prompt: userMessage.content,
+              hasReferenceImage: Boolean(previousGeneratedImage),
+            }),
+          });
+          const videoClassificationData = await videoClassificationResponse.json().catch(() => null);
+          if (
+            videoClassificationResponse.ok &&
+            videoClassificationData &&
+            typeof videoClassificationData === "object" &&
+            "isVideoGenerationIntent" in videoClassificationData &&
+            typeof videoClassificationData.isVideoGenerationIntent === "boolean"
+          ) {
+            classifiedVideoIntent = videoClassificationData.isVideoGenerationIntent;
+            classifiedVideoOtherIntent =
+              "hasOtherIntent" in videoClassificationData &&
+              videoClassificationData.hasOtherIntent === true;
+          }
+        } catch (error) {
+          if (!(error instanceof TypeError)) throw error;
+        }
+      }
       const useImageIntentHeuristic = (
         !isAuthenticated ||
         requestAgent !== "teller" ||
@@ -3623,6 +3736,7 @@ export default function ChatWindow() {
         isAuthenticated &&
         userMessage.content.length <= 4000 &&
         shouldClassifyImageIntent &&
+        !shouldSkipImageClassification &&
         (!requestFile || hasImageUpload)) {
         const token = await getAccessTokenSilently();
         let classificationResponse: Response | null = null;
@@ -3690,6 +3804,23 @@ export default function ChatWindow() {
         explicitImageIntent ||
         localImageIntent ||
         requestPromptAction === "image";
+      const shouldGenerateVideo = hasSession &&
+        (classifiedVideoIntent || explicitVideoIntent) &&
+        !requestFile;
+      if (shouldGenerateVideo) {
+        const generatedVideoAssistantMessage = await generateVideoForChat(
+          requestHistoryId,
+          userMessage.content,
+          requestController.signal,
+        );
+        if (!classifiedVideoOtherIntent) {
+          const nextMessages = [...updatedMessages, generatedVideoAssistantMessage];
+          if (activeHistoryIdRef.current === requestHistoryId) setMessages(nextMessages);
+          updateHistoryMessages(requestHistoryId, nextMessages, { agent: requestAgent });
+          markUnreadIfInactive();
+          return;
+        }
+      }
       const shouldGenerateImage = hasSession && (requestPromptAction === "image" ||
         (allowImageGeneration && hasImageUpload
         ? explicitImageIntent ||
@@ -5597,6 +5728,27 @@ export default function ChatWindow() {
                     }}
                   />
                 ))}
+                {message.videoUrl && (
+                  <div className="mb-3">
+                    <video
+                      src={message.videoUrl}
+                      controls
+                      preload="metadata"
+                      className="max-h-[min(70vh,640px)] max-w-full rounded-md"
+                      aria-label={message.videoDescription || "Generated video"}
+                    />
+                    {message.role === "assistant" && (
+                      <a
+                        href={message.videoUrl}
+                        download={`teller-video-${index + 1}.mp4`}
+                        className="mt-3 inline-flex w-fit items-center gap-2 rounded-xl border border-neutral-700 bg-neutral-900/80 px-3 py-2 text-xs text-neutral-200 transition hover:border-neutral-500 hover:bg-neutral-800"
+                      >
+                        <Download size={14} aria-hidden="true" />
+                        Download video
+                      </a>
+                    )}
+                  </div>
+                )}
                 {(message.imageUrl || message.imageSearchResults?.length) && (
                   <div className="mb-3">
                     {message.imageUrl && (
