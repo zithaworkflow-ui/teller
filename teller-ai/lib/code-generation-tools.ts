@@ -33,20 +33,12 @@ export const codeGenerationTools: OpenAI.Chat.Completions.ChatCompletionTool[] =
     type: "function",
     function: {
       name: "run_terminal",
-      description: "Runs one approved npm install, test, lint, typecheck, or build command in the project.",
+      description: "Runs an approved npm, Python build123d, or project-model command in the isolated project.",
       parameters: {
         type: "object",
         properties: {
           command: {
             type: "string",
-            enum: [
-              "npm install",
-              "npm test",
-              "npm run build",
-              "npm run lint",
-              "npm run typecheck",
-              "npx tsc --noEmit",
-            ],
           },
         },
         required: ["command"],

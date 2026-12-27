@@ -19,7 +19,17 @@ const ALLOWED_COMMANDS = new Set([
   "npm run lint",
   "npm run typecheck",
   "npx tsc --noEmit",
+  "python3 -m pip install build123d",
+  "python3 -m compileall .",
 ]);
+
+function isApprovedTerminalCommand(command: string) {
+  if (ALLOWED_COMMANDS.has(command)) return true;
+  return /^python3 [A-Za-z0-9._/-]+\.py$/.test(command) &&
+    !command.startsWith("python3 /") &&
+    !command.includes("..") &&
+    !command.includes("//");
+}
 
 type GeneratedFile = { path: string; content: string };
 
@@ -93,6 +103,15 @@ export function isStaticHtmlProject(filePaths: Set<string>) {
     );
 }
 
+export function isParametricCadProject(filePaths: Set<string>) {
+  return [...filePaths].some((filePath) =>
+    /\.(?:py)$/i.test(filePath) &&
+    /(?:^|\/)(?:bracket|mount|gear|housing|shaft|flange|plate|assembly|cad|model|part|step)[^/]*\.py$/i.test(filePath),
+  ) || [...filePaths].some((filePath) =>
+    /\.(?:step|stp|stl|3mf|glb|dxf)$/i.test(filePath),
+  );
+}
+
 export function canAutoPackageProject(
   filePaths: Set<string>,
   testsPassed: boolean,
@@ -100,6 +119,7 @@ export function canAutoPackageProject(
 ) {
   return filePaths.size > 0 && (
     isStaticHtmlProject(filePaths) ||
+    (isParametricCadProject(filePaths) && buildOrTypecheckPassed) ||
     (testsPassed && buildOrTypecheckPassed)
   );
 }
@@ -110,6 +130,12 @@ export function getProjectVerification(
 ): CodeProjectVerification {
   if (isStaticHtmlProject(filePaths)) {
     return { kind: "static", checks: [] };
+  }
+  if (isParametricCadProject(filePaths)) {
+    return {
+      kind: "parametric-cad",
+      checks: [...checkResults].filter(([, passed]) => passed).map(([command]) => command),
+    };
   }
   const checks = [...checkResults]
     .filter(([command, passed]) => command !== "npm install" && passed)
@@ -196,6 +222,8 @@ export async function generateCodeProject(
           "Create a complete, modular project for the user's request using write_files. Include every source file, page, style, script, static asset, config, and documentation file required by the requested project; ensure imports and links refer only to files included in the archive.",
           "For projects that use an application toolchain, use run_terminal only with its approved commands. Install dependencies, write meaningful unit tests, run npm test, and run a production build or typecheck successfully.",
           "Fix failures by editing project files and rerunning the required checks.",
+          "For parametric CAD projects, use build123d/Python and millimetres with +Z up. Preserve named parameters and model modules, inspect exact dimensions and bounds, and export STEP files plus any requested STL/3MF/GLB formats. Do not report a model as verified until its script runs and its geometry checks pass.",
+          "For parametric CAD projects, do not force npm test or npm build checks unless the project also contains a real application toolchain.",
           "For projects that use an application toolchain, only call package_zip after npm test and either npm run build or a typecheck command have both succeeded.",
           "For a simple static HTML page or browser game, create a root index.html and include every requested page, stylesheet, script, asset, README, and deploy metadata. Keep it browser-ready. Do not create package.json or run npm commands just for a static project; static-only projects can be packaged without tests or a build.",
           "Projects containing package.json or non-static runtime source still require npm test and a successful build or typecheck before packaging.",
@@ -285,8 +313,8 @@ export async function generateCodeProject(
           }
         } else if (toolCall.function.name === "run_terminal") {
           const command = args.command;
-          if (typeof command !== "string" || !ALLOWED_COMMANDS.has(command)) {
-            result = "Command rejected. Use only one of the approved npm install, test, lint, typecheck, or build commands.";
+          if (typeof command !== "string" || !isApprovedTerminalCommand(command)) {
+            result = "Command rejected. Use an approved npm command or an approved Python/build123d command.";
           } else {
             if (command === "npm install") {
               testsPassed = false;
@@ -304,13 +332,17 @@ export async function generateCodeProject(
               command === "npm run build" ||
               command === "npm run lint" ||
               command === "npm run typecheck" ||
-              command === "npx tsc --noEmit"
+              command === "npx tsc --noEmit" ||
+              command === "python3 -m compileall ." ||
+              /^python3 [A-Za-z0-9._/-]+\.py$/.test(command)
             ) checkResults.set(command, succeeded);
             if (command === "npm test") testsPassed = succeeded;
             if (
               command === "npm run build" ||
               command === "npm run typecheck" ||
-              command === "npx tsc --noEmit"
+              command === "npx tsc --noEmit" ||
+              command === "python3 -m compileall ." ||
+              /^python3 [A-Za-z0-9._/-]+\.py$/.test(command)
             ) buildOrTypecheckPassed = succeeded;
             result = JSON.stringify({
               exitCode: process.exitCode,
@@ -326,9 +358,15 @@ export async function generateCodeProject(
             result = "Package the project in a separate tool call after all other work is complete.";
           } else if (
             !isStaticHtmlProject(generatedFilePaths) &&
-            (!testsPassed || !buildOrTypecheckPassed)
+            (
+              isParametricCadProject(generatedFilePaths)
+                ? !buildOrTypecheckPassed
+                : (!testsPassed || !buildOrTypecheckPassed)
+            )
           ) {
-            result = "Packaging is blocked until npm test and a build or typecheck both pass.";
+            result = isParametricCadProject(generatedFilePaths)
+              ? "Packaging is blocked until a Python model or CAD build check passes."
+              : "Packaging is blocked until npm test and a build or typecheck both pass.";
           } else {
             const archive = await createArchive();
             if ("error" in archive) {

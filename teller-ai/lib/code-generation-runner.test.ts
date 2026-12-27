@@ -5,7 +5,9 @@ import {
   canAutoPackageProject,
   getProjectVerification,
   isStaticHtmlProject,
+  isParametricCadProject,
 } from "./code-generation-runner";
+import { selectCodingSkills } from "./coding-skills";
 
 function getArchiveScript(command: string) {
   const encodedScript = command.match(/base64\.b64decode\('([A-Za-z0-9+/=]+)'\)/)?.[1];
@@ -44,6 +46,27 @@ describe("isStaticHtmlProject", () => {
 describe("canAutoPackageProject", () => {
   it("allows static projects without application checks", () => {
     assert.equal(canAutoPackageProject(new Set(["index.html", "styles.css"]), false, false), true);
+  });
+
+  describe("parametric CAD project integration", () => {
+    it("detects CAD prompts and adds parametric modeling guidance", () => {
+      const skills = selectCodingSkills(
+        "Create a parametric mounting bracket and export STEP and STL files",
+        null,
+      );
+      assert.ok(skills.some((skill) => skill.id === "parametric-cad"));
+    });
+
+    it("recognizes generated CAD source and exports", () => {
+      assert.equal(isParametricCadProject(new Set(["src/bracket.py"])), true);
+      assert.equal(isParametricCadProject(new Set(["exports/bracket.step", "README.md"])), true);
+      assert.equal(isParametricCadProject(new Set(["src/app.ts", "package.json"])), false);
+    });
+
+    it("allows CAD projects to be packaged without npm verification", () => {
+      assert.equal(canAutoPackageProject(new Set(["src/bracket.py"]), false, true), true);
+      assert.equal(canAutoPackageProject(new Set(["src/bracket.py"]), false, false), false);
+    });
   });
 
   it("requires both checks for application projects", () => {

@@ -1,4 +1,4 @@
 export type CodeProjectVerification = {
-  kind: "static" | "application";
+  kind: "static" | "application" | "parametric-cad";
   checks: string[];
 };

@@ -1,4 +1,4 @@
-export type CodingSkillId = "nextjs" | "react" | "static-web" | "node-api" | "game";
+export type CodingSkillId = "nextjs" | "react" | "static-web" | "node-api" | "game" | "parametric-cad";
 
 export type CodingSkill = {
   id: CodingSkillId;
@@ -52,6 +52,20 @@ const CODING_SKILLS: CodingSkill[] = [
       "Add a reset/replay control and test deterministic game-state functions when practical.",
     ],
   },
+  {
+    id: "parametric-cad",
+    name: "Parametric CAD and STEP modeling",
+    instructions: [
+      "Treat dimensions and relationships as explicit parameters rather than baked-in geometry. Keep one reusable model function or small model module and derive dependent sizes from named parameters.",
+      "Use build123d with millimetres and +Z up when generating solids. Label parts, preserve meaningful feature names, and avoid booleans whose result cannot be inspected or measured.",
+      "Export fabrication-ready STEP plus useful STL/3MF/GLB formats when requested. Keep source scripts and generated files in the project; do not report a model as verified unless a run and geometry check succeeded.",
+      "Use exact geometry assertions or CAD inspection commands for dimensions, clearance, volume, bounds, fit, and interference. Snapshots support visual review but are not numeric proof.",
+      "Check manufacturing constraints only when a process is named or implied. Report the process and material assumptions, and mark unsupported or shop-specific checks explicitly.",
+      "For STEP inputs or edits, preserve the vendor feature intent only when evidence exists. Prefer a traceable rebuild in build123d and verify bounds and exported geometry after conversion.",
+      "For assemblies, place parts from named components, inspect parts before placement, then verify interference and motion at end states. Do not silently shrink or omit a requested feature to make a build pass.",
+      "Surface missing dimensions or conflicting tolerances as assumptions; state what the geometry could not prove and include the final bounds, units, and export paths.",
+    ],
+  },
 ];
 
 export function selectCodingSkills(prompt: string, sourceCode: string | null): CodingSkill[] {
@@ -66,6 +80,9 @@ export function selectCodingSkills(prompt: string, sourceCode: string | null): C
   if (/\breact\b|vite|tsx|jsx/.test(text)) add("react");
   if (/\bapi\b|backend|server|express|rest|graphql/.test(text)) add("node-api");
   if (/\bgame\b|puzzle|canvas|snake|tetris|chess/.test(text)) add("game");
+  if (
+    /\bcad\b|parametric|build123d|cadquery|\b(?:step|stp)\b|stl|3mf|glb|dxf|open cascade|mechanical part|3d (?:model|print)/.test(text)
+  ) add("parametric-cad");
   if (/\bstatic\b|html page|landing page|browser (?:only|game)|vanilla/.test(text) ||
       (!selected.size && /\bhtml\b|\bcss\b|\bjavascript\b/.test(text))) {
     add("static-web");
