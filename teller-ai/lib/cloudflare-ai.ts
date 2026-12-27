@@ -5,7 +5,7 @@ export const CLOUDFLARE_DEFAULT_CHAT_MODEL =
 export const CLOUDFLARE_DEFAULT_TITLE_MODEL =
   "@cf/zai-org/glm-4.7-flash";
 export const CLOUDFLARE_DEFAULT_IMAGE_ANALYSIS_MODEL =
-  "@cf/meta/llama-3.2-11b-vision-instruct";
+  "@cf/meta/llama-4-scout-17b-16e-instruct";
 export const CLOUDFLARE_DEFAULT_TRANSCRIPTION_MODEL =
   "@cf/openai/whisper-large-v3-turbo";
 export const CLOUDFLARE_DEFAULT_TTS_MODEL =

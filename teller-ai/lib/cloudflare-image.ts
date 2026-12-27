@@ -114,9 +114,11 @@ export function getCloudflareImageAnswer(result: unknown) {
   const response = result as {
     choices?: Array<{ message?: { content?: unknown } }>;
     description?: unknown;
+    response?: unknown;
     result?: {
       choices?: Array<{ message?: { content?: unknown } }>;
       description?: unknown;
+      response?: unknown;
     } | string;
   };
   const nestedResult = typeof response.result === "object" && response.result !== null
@@ -126,6 +128,13 @@ export function getCloudflareImageAnswer(result: unknown) {
     ?? nestedResult?.choices?.[0]?.message?.content;
   if (typeof choiceContent === "string" && choiceContent.trim()) {
     return choiceContent.trim();
+  }
+
+  const modelResponse = typeof response.response === "string"
+    ? response.response
+    : nestedResult?.response;
+  if (typeof modelResponse === "string" && modelResponse.trim()) {
+    return modelResponse.trim();
   }
 
   const description = typeof response.description === "string"
