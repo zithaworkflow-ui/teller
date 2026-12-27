@@ -201,6 +201,15 @@ async function ensureSchema() {
         )
       `);
       await getPool().query(`
+        CREATE TABLE IF NOT EXISTS teller_user_daily_video_usage (
+          user_id TEXT NOT NULL,
+          usage_date DATE NOT NULL,
+          usage_count INTEGER NOT NULL DEFAULT 0 CHECK (usage_count >= 0),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          PRIMARY KEY (user_id, usage_date)
+        )
+      `);
+      await getPool().query(`
         CREATE TABLE IF NOT EXISTS teller_user_daily_code_build_usage (
           user_id TEXT NOT NULL,
           usage_date DATE NOT NULL,
@@ -549,6 +558,7 @@ export async function deleteUserAccountData(userId: string) {
         "DELETE FROM teller_chat_media WHERE user_id = $1",
         "DELETE FROM teller_user_voice_prompts WHERE user_id = $1",
         "DELETE FROM teller_user_daily_image_usage WHERE user_id = $1",
+        "DELETE FROM teller_user_daily_video_usage WHERE user_id = $1",
         "DELETE FROM teller_user_daily_code_build_usage WHERE user_id = $1",
         "DELETE FROM teller_user_memories WHERE user_id = $1",
         "DELETE FROM teller_user_profile_pictures WHERE user_id = $1",
@@ -868,6 +878,48 @@ export async function releaseUserDailyImageGeneration(userId: string, usageDate:
   await getPool().query(
     `
       UPDATE teller_user_daily_image_usage
+      SET usage_count = GREATEST(usage_count - 1, 0), updated_at = NOW()
+      WHERE user_id = $1 AND usage_date = $2
+    `,
+    [userId, usageDate],
+  );
+}
+
+export async function getUserDailyVideoUsage(userId: string, usageDate = getCurrentUsageDate()) {
+  await ensureSchema();
+  const result = await getPool().query<{ usage_count: number }>(
+    "SELECT usage_count FROM teller_user_daily_video_usage WHERE user_id = $1 AND usage_date = $2",
+    [userId, usageDate],
+  );
+  return result.rows[0]?.usage_count ?? 0;
+}
+
+export async function reserveUserDailyVideoGeneration(
+  userId: string,
+  limit: number,
+  usageDate = getCurrentUsageDate(),
+) {
+  await ensureSchema();
+  const result = await getPool().query<{ usage_count: number }>(
+    `
+      INSERT INTO teller_user_daily_video_usage (user_id, usage_date, usage_count, updated_at)
+      VALUES ($1, $2, 1, NOW())
+      ON CONFLICT (user_id, usage_date) DO UPDATE SET
+        usage_count = teller_user_daily_video_usage.usage_count + 1,
+        updated_at = NOW()
+      WHERE teller_user_daily_video_usage.usage_count < $3
+      RETURNING usage_count
+    `,
+    [userId, usageDate, limit],
+  );
+  return result.rows[0]?.usage_count ?? null;
+}
+
+export async function releaseUserDailyVideoGeneration(userId: string, usageDate: string) {
+  await ensureSchema();
+  await getPool().query(
+    `
+      UPDATE teller_user_daily_video_usage
       SET usage_count = GREATEST(usage_count - 1, 0), updated_at = NOW()
       WHERE user_id = $1 AND usage_date = $2
     `,

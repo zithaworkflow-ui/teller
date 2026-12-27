@@ -7,6 +7,7 @@ import {
   getUserAccountData,
   getUserChatData,
   getUserDailyImageUsage,
+  getUserDailyVideoUsage,
   getUserProfilePicture,
   syncUserAccountIdentity,
   updateUserAccountProfile,
@@ -35,6 +36,8 @@ export async function GET(request: Request) {
       usageCount: 0,
       imageGenerationLimit: plans.free.imageGenerationLimit,
       imageGenerationCount: 0,
+      videoGenerationLimit: plans.free.videoGenerationLimit,
+      videoGenerationCount: 0,
     });
   }
 
@@ -45,10 +48,11 @@ export async function GET(request: Request) {
       firstName: identity.given_name || "",
       surname: identity.family_name || "",
     });
-    const [account, chatData, imageGenerationCount, profilePicture] = await Promise.all([
+    const [account, chatData, imageGenerationCount, videoGenerationCount, profilePicture] = await Promise.all([
       getUserAccountData(userId),
       getUserChatData(userId),
       getUserDailyImageUsage(userId),
+      getUserDailyVideoUsage(userId),
       getUserProfilePicture(userId),
     ]);
     const planKey = getVoicePromptManagerPlanKey(
@@ -85,6 +89,8 @@ export async function GET(request: Request) {
       usageCount,
       imageGenerationLimit: plan.imageGenerationLimit,
       imageGenerationCount,
+      videoGenerationLimit: plan.videoGenerationLimit,
+      videoGenerationCount,
     }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     console.error("Account API error:", error);

@@ -124,6 +124,9 @@ function sanitizeHistory(value: unknown[]) {
                 ...(typeof message.imageDescription === "string"
                   ? { imageDescription: message.imageDescription.slice(0, 600) }
                   : {}),
+                ...(typeof message.videoDescription === "string"
+                  ? { videoDescription: message.videoDescription.slice(0, 600) }
+                  : {}),
                 ...(typeof message.codeAgentAnomalyId === "string" &&
                   /^[a-f0-9]{64}$/i.test(message.codeAgentAnomalyId)
                   ? { codeAgentAnomalyId: message.codeAgentAnomalyId }
@@ -136,6 +139,9 @@ function sanitizeHistory(value: unknown[]) {
                   : typeof message.imageUrl === "string"
                     ? { imageUrl: message.imageUrl.slice(0, 2000) }
                     : {}),
+                ...(typeof message.videoStoragePath === "string" && message.videoStoragePath.startsWith("postgres:")
+                  ? { videoStoragePath: message.videoStoragePath.slice(0, 100) }
+                  : {}),
               };
             })
         : [],
@@ -253,23 +259,24 @@ async function toClientHistory(history: ReturnType<typeof sanitizeHistory>, user
           const videoStoragePath = "videoStoragePath" in message && typeof message.videoStoragePath === "string"
             ? message.videoStoragePath.slice("postgres:".length)
             : "";
+          let videoUrl: string | undefined;
           if (/^[0-9a-f-]{36}$/i.test(videoStoragePath)) {
             const media = await getUserChatMedia(userId, videoStoragePath);
             if (media) {
-              message = {
-                ...message,
-                videoUrl: `data:${media.contentType};base64,${media.mediaData.toString("base64")}`,
-              };
+              videoUrl = `data:${media.contentType};base64,${media.mediaData.toString("base64")}`;
             }
           }
           const mediaId = file?.storagePath?.startsWith("postgres:")
             ? file.storagePath.slice("postgres:".length)
             : "";
-          if (!file || !/^[0-9a-f-]{36}$/i.test(mediaId)) return message;
+          if (!file || !/^[0-9a-f-]{36}$/i.test(mediaId)) {
+            return videoUrl ? { ...message, videoUrl } : message;
+          }
           const media = await getUserChatMedia(userId, mediaId);
-          if (!media) return message;
+          if (!media) return videoUrl ? { ...message, videoUrl } : message;
           return {
             ...message,
+            ...(videoUrl ? { videoUrl } : {}),
             file: {
               name: media.fileName,
               type: media.contentType,

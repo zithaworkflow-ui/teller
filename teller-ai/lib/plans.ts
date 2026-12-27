@@ -12,6 +12,7 @@ export const plans: Record<PlanKey, {
   interval: string;
   usageLimit: number;
   imageGenerationLimit: number;
+  videoGenerationLimit: number;
   thinkOutputTokenLimit: number;
 }> = {
   free: {
@@ -19,6 +20,7 @@ export const plans: Record<PlanKey, {
     interval: "monthly",
     usageLimit: 100,
     imageGenerationLimit: 5,
+    videoGenerationLimit: 5,
     thinkOutputTokenLimit: 2048,
   },
   "pro-monthly": {
@@ -26,6 +28,7 @@ export const plans: Record<PlanKey, {
     interval: "monthly",
     usageLimit: 1000,
     imageGenerationLimit: 25,
+    videoGenerationLimit: 25,
     thinkOutputTokenLimit: 4096,
   },
   "business-monthly": {
@@ -33,6 +36,7 @@ export const plans: Record<PlanKey, {
     interval: "monthly",
     usageLimit: 5000,
     imageGenerationLimit: 30,
+    videoGenerationLimit: 30,
     thinkOutputTokenLimit: 8192,
   },
   "pro-yearly": {
@@ -40,6 +44,7 @@ export const plans: Record<PlanKey, {
     interval: "yearly",
     usageLimit: 1000,
     imageGenerationLimit: 25,
+    videoGenerationLimit: 25,
     thinkOutputTokenLimit: 4096,
   },
   "business-yearly": {
@@ -47,6 +52,7 @@ export const plans: Record<PlanKey, {
     interval: "yearly",
     usageLimit: 5000,
     imageGenerationLimit: 30,
+    videoGenerationLimit: 30,
     thinkOutputTokenLimit: 8192,
   },
 };

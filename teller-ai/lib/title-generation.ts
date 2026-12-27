@@ -19,14 +19,26 @@ export function cleanTitleText(value: string, maxLength = 60) {
   return (boundary >= 20 ? shortened.slice(0, boundary) : shortened).replace(/[^\p{L}\p{N}-]$/u, "").trim();
 }
 
+export function createTitleIntent(value: string, maxLength = 60) {
+  const text = cleanTitleText(value);
+  if (!text) return "";
+
+  const intent = text
+    .replace(/^\s*(?:please|kindly|hey)\b[\s,!:-]*(?:can|could|would|will)\b\s*/i, "")
+    .replace(/^\s*(?:please|kindly)\s+/i, "")
+    .replace(/^\s*(?:can|could|would|will)\s+(?:you\s+)?(?:please\s+)?/i, "")
+    .replace(/^\s*(?:i want(?: you)? to|i need(?: you)? to|i(?:'d| would) like(?: you)? to|help me(?: to)?|tell me(?: how(?: to)?| about)?|show me(?: how(?: to)?|)?)\s+/i, "")
+    .replace(/^\s*(?:what is|what are|what does|who is|when is|where is)\s+(?:the\s+)?/i, "")
+    .replace(/^\s*please\b[\s,:-]*$/i, "")
+    .replace(/^[\s*_"'\u2013\u2014\-:]+|[\s*_"'\u2013\u2014\-:.!?]+$/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  return intent ? cleanTitleText(intent, maxLength) : "";
+}
+
 export function createFallbackTitle(messages: string[], maxLength = 60) {
-  const text = cleanTitleText(
-    messages
-      .slice(0, 2)
-      .join(" ")
-      .replace(/^\s*(?:please\s+|can you\s+|could you\s+|would you\s+|i want to\s+|i need to\s+|help me\s+)/i, ""),
-    maxLength,
-  );
+  const text = createTitleIntent(messages.slice(0, 2).join(" "), maxLength);
   if (!text) return "New Chat";
 
   const words = text
@@ -65,6 +77,6 @@ export function isValidConversationTitle(value: string) {
 export function normalizeConversationTitle(value: unknown) {
   if (typeof value !== "string") return "";
   const title = cleanTitleText(value.split(/\r?\n/)[0]);
-  return isValidConversationTitle(title) ? createFallbackTitle([title]) : "";
+  return isValidConversationTitle(title) ? title : "";
 }
 

@@ -1773,6 +1773,8 @@ export default function ChatWindow() {
   const thinkWouldExceedChatLimit = monthlyChatCount + (thinkMode ? THINK_MODE_USAGE_COST : 1) > usageLimit;
   const [, setDailyImageCount] = useState(0);
   const [, setDailyImageLimit] = useState(5);
+  const [, setDailyVideoCount] = useState(0);
+  const [, setDailyVideoLimit] = useState(5);
   const [confirmingActionId, setConfirmingActionId] = useState<string | null>(null);
   const accountProfile = {
     name: user?.name || "Teller User",
@@ -2064,6 +2066,12 @@ export default function ChatWindow() {
         }
         if (Number.isInteger(account.imageGenerationCount)) {
           setDailyImageCount(account.imageGenerationCount);
+        }
+        if (Number.isInteger(account.videoGenerationLimit)) {
+          setDailyVideoLimit(account.videoGenerationLimit);
+        }
+        if (Number.isInteger(account.videoGenerationCount)) {
+          setDailyVideoCount(account.videoGenerationCount);
         }
         if (Number.isInteger(account.usageCount)) {
           setMonthlyChatCount(account.usageCount);
@@ -3137,12 +3145,22 @@ export default function ChatWindow() {
       }),
     });
     const videoData = await response.json() as {
+      code?: unknown;
       error?: unknown;
       videoUrl?: unknown;
       videoStoragePath?: unknown;
       videoDescription?: unknown;
+      videoGenerationCount?: unknown;
+      videoGenerationLimit?: unknown;
     };
     if (!response.ok) {
+      if (
+        videoData.code === "DAILY_VIDEO_LIMIT_REACHED" &&
+        typeof videoData.videoGenerationCount === "number" &&
+        Number.isInteger(videoData.videoGenerationCount)
+      ) {
+        setDailyVideoCount(videoData.videoGenerationCount);
+      }
       throw new Error(
         typeof videoData.error === "string" ? videoData.error : "Video generation failed.",
       );
@@ -3157,6 +3175,20 @@ export default function ChatWindow() {
       !videoData.videoDescription.trim()
     ) {
       throw new Error("The generated video could not be verified. Please try again.");
+    }
+    if (
+      typeof videoData.videoGenerationCount === "number" &&
+      Number.isInteger(videoData.videoGenerationCount)
+    ) {
+      setDailyVideoCount(videoData.videoGenerationCount);
+    } else {
+      setDailyVideoCount((count) => count + 1);
+    }
+    if (
+      typeof videoData.videoGenerationLimit === "number" &&
+      Number.isInteger(videoData.videoGenerationLimit)
+    ) {
+      setDailyVideoLimit(videoData.videoGenerationLimit);
     }
     return {
       role: "assistant",
@@ -3805,6 +3837,7 @@ export default function ChatWindow() {
         localImageIntent ||
         requestPromptAction === "image";
       const shouldGenerateVideo = hasSession &&
+        requestAgent === "teller" &&
         (classifiedVideoIntent || explicitVideoIntent) &&
         !requestFile;
       if (shouldGenerateVideo) {

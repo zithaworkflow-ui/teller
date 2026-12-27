@@ -1,5 +1,9 @@
 import sharp from "sharp";
-import { callCloudflareModel, getCloudflareAIConfig } from "@/lib/cloudflare-ai";
+import {
+  callCloudflareModel,
+  CLOUDFLARE_DEFAULT_IMAGE_ANALYSIS_MODEL,
+  getCloudflareAIConfig,
+} from "@/lib/cloudflare-ai";
 import { formatUserMemoryPrompt } from "@/lib/user-memory";
 import { THINK_MODE_SYSTEM_PROMPT } from "@/lib/ai";
 
@@ -104,6 +108,39 @@ export async function prepareImageForAnalysis(imageBytes: Buffer) {
   return `data:image/jpeg;base64,${resizedImage.toString("base64")}`;
 }
 
+export function getCloudflareImageAnswer(result: unknown) {
+  if (typeof result !== "object" || result === null || Array.isArray(result)) return null;
+
+  const response = result as {
+    choices?: Array<{ message?: { content?: unknown } }>;
+    description?: unknown;
+    result?: {
+      choices?: Array<{ message?: { content?: unknown } }>;
+      description?: unknown;
+    } | string;
+  };
+  const nestedResult = typeof response.result === "object" && response.result !== null
+    ? response.result
+    : null;
+  const choiceContent = response.choices?.[0]?.message?.content
+    ?? nestedResult?.choices?.[0]?.message?.content;
+  if (typeof choiceContent === "string" && choiceContent.trim()) {
+    return choiceContent.trim();
+  }
+
+  const description = typeof response.description === "string"
+    ? response.description
+    : nestedResult?.description;
+  if (typeof description === "string" && description.trim()) {
+    return description.trim();
+  }
+  if (typeof response.result === "string" && response.result.trim()) {
+    return response.result.trim();
+  }
+
+  return null;
+}
+
 export async function generateImageWithCloudflare(
   prompt: string,
   resolution: string,
@@ -203,9 +240,11 @@ export async function analyzeImageWithCloudflare(
   signal?: AbortSignal,
   thinkOutputTokenLimit = thinkMode ? 4096 : 2048,
 ) {
-  const result = await callCloudflareModel<{
-    choices?: Array<{ message?: { content?: string } }>;
-  }>({
+  const parsedImage = /^data:image\/[^;,]+;base64,([\s\S]+)$/i.exec(imageDataUrl);
+  const imageBytes = parsedImage
+    ? Array.from(Buffer.from(parsedImage[1], "base64"))
+    : undefined;
+  const result = await callCloudflareModel<unknown>({
     messages: [
       {
         role: "system",
@@ -225,10 +264,12 @@ export async function analyzeImageWithCloudflare(
         ],
       },
     ],
+    ...(imageBytes?.length ? { image: imageBytes } : {}),
     max_tokens: thinkMode ? thinkOutputTokenLimit : 2048,
-  }, process.env.CLOUDFLARE_IMAGE_ANALYSIS_MODEL?.trim(), signal);
+  }, process.env.CLOUDFLARE_IMAGE_ANALYSIS_MODEL?.trim()
+    || CLOUDFLARE_DEFAULT_IMAGE_ANALYSIS_MODEL, signal);
 
-  const answer = result.choices?.[0]?.message?.content?.trim();
+  const answer = getCloudflareImageAnswer(result);
   if (!answer) throw new Error("Cloudflare returned no image-analysis answer.");
   return answer;
 }
