@@ -51,7 +51,7 @@ import katex from "katex";
 import "katex/dist/katex.min.css";
 import gropeEmblem from "../Grope.png";
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
-import { cleanTitleText, createFallbackTitle } from "@/lib/title-generation";
+import { cleanTitleText, createFallbackTitle, isValidConversationTitle } from "@/lib/title-generation";
 import { encodeAudioChunksToWav } from "@/lib/recording-audio";
 import { getExplicitMemoryRequest } from "@/lib/user-memory";
 import { THINK_MODE_USAGE_COST } from "@/lib/plans";
@@ -2989,12 +2989,7 @@ export default function ChatWindow() {
         return;
       }
       const title = cleanTitleText(data.title);
-      const metaTitlePattern =
-        /^(?:title(?:\s+generation)?|conversation(?:\s+title)?|chat(?:\s+title)?|here(?:['’]s|\s+is)\s+(?:a\s+)?(?:title|conversation)|i(?:['’]d)?\s+(?:title|suggest)|generated?\s+title)\b/i;
-      const hasMetaTitleText =
-        metaTitlePattern.test(title) ||
-        /\b(?:title generation instruction|title generation prompt)\b/i.test(title);
-      if (!title || hasMetaTitleText) {
+      if (!isValidConversationTitle(title)) {
         titleGenerationStartedRef.current.delete(historyId);
         return;
       }

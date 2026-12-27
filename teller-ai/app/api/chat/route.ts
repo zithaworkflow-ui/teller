@@ -14,6 +14,10 @@ import { CLOUDFLARE_DEFAULT_CHAT_MODEL } from "@/lib/cloudflare-ai";
 import { analyzeImageWithCloudflare } from "@/lib/cloudflare-image";
 import {
   inferDocumentIntent,
+  requestsFileAttachmentsInDocument,
+  requestsFilesForDocx,
+  requestsFilesForPptx,
+  requestsFilesForXlsx,
   requestsImagesInDocument,
   requestsResearchedImagesInDocument,
   stripMarkdownImageMarkup,
@@ -824,6 +828,10 @@ async function runParallelResearch(
         signal,
       )
     : null;
+  const requestsDocumentFileAttachments = requestsFileAttachmentsInDocument(latestUserContent);
+  const requestsDocxFileAttachments = requestsFilesForDocx(latestUserContent);
+  const requestsPptxFileAttachments = requestsFilesForPptx(latestUserContent);
+  const requestsXlsxFileAttachments = requestsFilesForXlsx(latestUserContent);
   const documentImages: OfficeWordImage[] = attachedDocumentImage ? [attachedDocumentImage] : [];
   if ((officeWordRequested || powerpointMcpRequested) && requestsImagesInDocument(latestUserContent)) {
     const inlineImageUrl = typeof latestUserMessage?.imageUrl === "string"
@@ -1500,6 +1508,18 @@ async function runParallelResearch(
               : "",
             documentImages.length > 0
               ? `The app will embed ${documentImages.length} provided image${documentImages.length === 1 ? "" : "s"} in the ${powerpointMcpRequested ? "PowerPoint presentation on separate slides" : "Word document after the title"}, with captions when available. Do not invent image details that the user has not described or ask the user to insert the image manually.`
+              : "",
+            requestsDocumentFileAttachments
+              ? "The user requests a file attachment or annex in a document. Resolve and verify the exact source path and MIME/extension. For DOCX, use the Word attachment tool or picture tool rather than printing the filename. For Markdown, use a valid relative link. For PDF, use only supported embedding or a clearly labeled annex/link. Never claim attachment success until the output was inspected."
+              : "",
+            requestsDocxFileAttachments
+              ? "Apply the attach-files-to-docx skill. Resolve absolute paths for both the DOCX and source file. Never add raw filenames or Markdown image syntax to DOCX paragraphs. Use the Word MCP image/file insertion tool if available; otherwise use .agents/skills/attach-files-to-docx/scripts/attach_to_docx.py. Verify word/media or word/embeddings in the DOCX ZIP before reporting success."
+              : "",
+            requestsPptxFileAttachments
+              ? "Apply the attach-files-to-pptx skill. Resolve absolute paths for both the PPTX and source file. Never add raw filenames or Markdown image syntax to slide text. Use the PowerPoint MCP image tool for images; otherwise use .agents/skills/attach-files-to-pptx/scripts/attach_to_pptx.py. Verify ppt/media or ppt/embeddings in the PPTX ZIP before reporting success."
+              : "",
+            requestsXlsxFileAttachments
+              ? "Apply the attach-files-to-xlsx skill. Resolve absolute paths for both the XLSX and source file. Never add raw filenames or Markdown image syntax to worksheet cells. For images, use Excel/openpyxl; otherwise use .agents/skills/attach-files-to-xlsx/scripts/attach_to_xlsx.py. Verify xl/media or xl/embeddings in the XLSX ZIP before reporting success."
               : "",
             requestsResearchedImages
               ? "The user requests researched web images in the Word document. Use image_search to find relevant image results before creating the document; the app will download and embed up to three results with captions. Do not put Markdown image syntax, placeholder filenames, or external image links in the document body."

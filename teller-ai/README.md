@@ -65,6 +65,10 @@ python3 -m pip install office-word-mcp-server==1.1.11
 
 Set the server-only `WORD_MCP_PYTHON_COMMAND` to that Python interpreter (for example, `python3`). Teller requests confirmation before generating a new file or edited copy. Users can choose DOCX, PDF, or both; uploaded DOCX files must be no larger than 4 MB. Generated DOCX/PDF files are retained in the signed-in user's **File history** for regular chats, where they can be downloaded, DOCX files can be edited again, and files can be deleted. Incognito chats do not retain generated files. The MCP process uses an isolated temporary directory and does not edit the source DOCX in place or save to OneDrive. The app host must permit spawning the configured Python process and have the installed package available to it; setting the variable alone does not install Python or the package.
 
+When a DOCX request includes an image or reference file, the `attach-files-to-docx` skill resolves absolute paths for the source and target, uses the Word MCP insertion tool when available, or runs `.agents/skills/attach-files-to-docx/scripts/attach_to_docx.py`. Teller never inserts raw filenames or Markdown image syntax into DOCX paragraphs and verifies `word/media/` or `word/embeddings/` before reporting success.
+
+PPTX and XLSX requests use dedicated attachment skills. [.agents/skills/attach-files-to-pptx/SKILL.md](.agents/skills/attach-files-to-pptx/SKILL.md) handles presentation images and package-embedded reference files; [.agents/skills/attach-files-to-xlsx/SKILL.md](.agents/skills/attach-files-to-xlsx/SKILL.md) handles workbook images and package-embedded reference files. The fallback scripts verify `ppt/media/`, `ppt/embeddings/`, `xl/media/`, or `xl/embeddings/` in the resulting Office ZIP.
+
 For Excel workbook creation and editing with [excel-mcp-server](https://github.com/haris-musa/excel-mcp-server), install Python 3.11+ and the MCP server in the app runtime:
 
 ```bash

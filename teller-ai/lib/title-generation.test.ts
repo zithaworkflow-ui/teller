@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { cleanTitleText, createFallbackTitle } from "./title-generation";
+import {
+  cleanTitleText,
+  createFallbackTitle,
+  isValidConversationTitle,
+  normalizeConversationTitle,
+} from "./title-generation";
 
 test("creates a concise fallback title", () => {
   assert.equal(
@@ -21,4 +26,18 @@ test("cleans model title formatting", () => {
     cleanTitleText('  "How to Fix a React App"  '),
     "How to Fix a React App",
   );
+});
+
+test("normalizes model titles and removes labels", () => {
+  assert.equal(
+    normalizeConversationTitle("Chat title: How to Fix a React App"),
+    "How to Fix a React App",
+  );
+});
+
+test("rejects meta and generic model titles", () => {
+  assert.equal(isValidConversationTitle("Here is a title for your conversation"), false);
+  assert.equal(isValidConversationTitle("Title generation prompt"), false);
+  assert.equal(isValidConversationTitle("Build a Parametric Bracket"), true);
+  assert.equal(normalizeConversationTitle("Sorry, I cannot generate that"), "");
 });

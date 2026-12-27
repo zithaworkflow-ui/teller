@@ -1,25 +1,45 @@
 import { NextResponse } from "next/server";
 import { callCloudflareModelCompletion } from "@/lib/cloudflare-chat";
 import { CLOUDFLARE_DEFAULT_CHAT_MODEL } from "@/lib/cloudflare-ai";
-import { cleanTitleText, createFallbackTitle } from "@/lib/title-generation";
+import {
+  createFallbackTitle,
+  normalizeConversationTitle,
+} from "@/lib/title-generation";
 
-const META_TITLE_PATTERN =
-  /^(?:title(?:\s+generation)?|conversation(?:\s+title)?|chat(?:\s+title)?|here(?:['’]s|\s+is)\s+(?:a\s+)?(?:title|conversation)|i(?:['’]d)?\s+(?:title|suggest)|generated?\s+title)\b/i;
-
-function normalizeModelTitle(value: unknown) {
-  if (typeof value !== "string") return "";
-  const title = cleanTitleText(
-    value
-      .split(/\r?\n/)[0]
-      .replace(/^(?:title|conversation title|chat title)\s*[:\-]\s*/i, ""),
-  );
-  if (
-    !title ||
-    /^sorry\b/i.test(title) ||
-    META_TITLE_PATTERN.test(title) ||
-    /\b(?:title generation instruction|title generation prompt)\b/i.test(title)
-  ) return "";
-  return createFallbackTitle([title]);
+function readModelTitle(value: unknown): unknown {
+  if (!value || typeof value !== "object") return value;
+  const record = value as Record<string, unknown>;
+  if (typeof record.response === "string") return record.response;
+  if (typeof record.output_text === "string") return record.output_text;
+  if (typeof record.text === "string") return record.text;
+  if (typeof record.result === "string") return record.result;
+  if (record.result && typeof record.result === "object") {
+    const result = record.result as Record<string, unknown>;
+    if (typeof result.response === "string") return result.response;
+    if (typeof result.output_text === "string") return result.output_text;
+  }
+  if (Array.isArray(record.choices)) {
+    const choice = record.choices[0];
+    if (choice && typeof choice === "object") {
+      const message = (choice as Record<string, unknown>).message;
+      if (message && typeof message === "object") {
+        const content = (message as Record<string, unknown>).content;
+        if (typeof content === "string") return content;
+        if (Array.isArray(content)) {
+          const text = content
+            .filter((part): part is { text: string } => (
+              Boolean(part) &&
+              typeof part === "object" &&
+              typeof (part as Record<string, unknown>).text === "string"
+            ))
+            .map((part) => part.text)
+            .join(" ");
+          if (text) return text;
+        }
+      }
+    }
+  }
+  return "";
 }
 
 export async function POST(req: Request) {
@@ -51,9 +71,7 @@ export async function POST(req: Request) {
     const fallbackTitle = createFallbackTitle(userPrompts);
 
     try {
-      const titleResult = await callCloudflareModelCompletion<{
-        choices?: { message?: { content?: string | null } }[];
-      }>({
+      const titleResult = await callCloudflareModelCompletion<unknown>({
         max_tokens: 64,
         messages: [
           {
@@ -71,7 +89,7 @@ export async function POST(req: Request) {
         process.env.CLOUDFLARE_CHAT_MODEL?.trim() ||
         CLOUDFLARE_DEFAULT_CHAT_MODEL);
 
-      const title = normalizeModelTitle(titleResult.choices?.[0]?.message?.content);
+      const title = normalizeConversationTitle(readModelTitle(titleResult));
       return NextResponse.json({ title: title || fallbackTitle });
     } catch (error) {
       console.warn("Title model unavailable; using fallback title:", error);
