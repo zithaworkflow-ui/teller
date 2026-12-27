@@ -206,10 +206,11 @@ body {
   min-width: 8.5rem;
   align-items: center;
   overflow: hidden;
-  color: rgb(186 230 253);
+  color: #ffffff;
   font-size: 0.75rem;
   font-weight: 500;
   line-height: 1.25rem;
+  text-shadow: 0 0 12px rgb(255 255 255 / 80%), 0 0 24px rgb(255 255 255 / 55%);
 }
 
 .agent-thinking-task {

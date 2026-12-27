@@ -76,22 +76,22 @@ export default function HomePage() {
               className="absolute left-1/2 top-1/2 aspect-square w-[62%] -translate-x-1/2 -translate-y-1/2 rotate-[-24deg] rounded-full border border-dashed border-sky-200/15"
             />
             <div className="relative overflow-hidden rounded-[1.75rem] border border-blue-100/15 bg-[#080808]/90 p-2 shadow-[0_32px_100px_rgba(0,0,0,0.55)] backdrop-blur-xl sm:rounded-[2rem] sm:p-3">
-              <div className="relative overflow-hidden rounded-[1.25rem] bg-black sm:rounded-[1.5rem]">
+              <div className="relative overflow-hidden rounded-[1.25rem] sm:rounded-[1.5rem]">
                 <Image
                   src={gropeEmblem}
-                  alt="The Grope metallic emblem"
+                  alt="The Grope emblem in black"
                   width={1536}
                   height={1024}
                   priority
                   className="aspect-[3/2] w-full object-contain"
                 />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
+                <div className="absolute inset-0 bg-gradient-to-t from-white/80 via-transparent to-transparent" />
                 <div className="absolute bottom-5 left-5 right-5 flex items-end justify-between gap-4 text-left sm:bottom-7 sm:left-7 sm:right-7">
                   <div>
-                    <p className="text-[10px] font-medium uppercase tracking-[0.22em] text-sky-200/85">
+                    <p className="text-[10px] font-medium uppercase tracking-[0.22em] text-neutral-600">
                       A space to think
                     </p>
-                    <p className="mt-1 text-lg font-medium tracking-tight text-white sm:text-xl">
+                    <p className="mt-1 text-lg font-medium tracking-tight text-neutral-950 sm:text-xl">
                       Find your next bright idea.
                     </p>
                   </div>

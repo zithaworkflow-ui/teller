@@ -51,6 +51,7 @@ import katex from "katex";
 import "katex/dist/katex.min.css";
 import gropeEmblem from "../Grope.png";
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import { cleanTitleText, createFallbackTitle } from "@/lib/title-generation";
 import { encodeAudioChunksToWav } from "@/lib/recording-audio";
 import { getExplicitMemoryRequest } from "@/lib/user-memory";
 import { THINK_MODE_USAGE_COST } from "@/lib/plans";
@@ -524,7 +525,9 @@ function DocumentFileBadge({
   return (
     <div
       role="img"
-      className={`flex shrink-0 flex-col items-center justify-center gap-1 rounded-lg border border-neutral-700 bg-neutral-950 ${
+      className={`flex shrink-0 flex-col items-center justify-center gap-1 rounded-lg border ${
+        isZip ? "border-emerald-500/25 bg-emerald-950/30" : "border-neutral-700 bg-neutral-950"
+      } ${
         large ? "h-20 w-20" : "h-14 w-12"
       }`}
       aria-label={brand ? `Microsoft ${brand.name} ${brand.extension} file` : `${extension || "Document"} file`}
@@ -533,8 +536,8 @@ function DocumentFileBadge({
         <Image src={iconUrl} alt="" width={96} height={96} unoptimized className="h-full w-full object-contain" />
       ) : isZip ? (
         <>
-          <Archive size={large ? 56 : 40} className="text-neutral-400" aria-hidden="true" />
-          <span className="text-[9px] font-bold leading-none tracking-wide text-neutral-300">ZIP</span>
+          <Archive size={large ? 56 : 40} className="text-emerald-300" aria-hidden="true" />
+          <span className="text-[9px] font-bold leading-none tracking-wide text-emerald-200">ZIP</span>
         </>
       ) : (
         <>
@@ -561,15 +564,28 @@ function ChatDocumentCard({
 
   return (
     <article className={isZip
-      ? "mb-3 flex w-full max-w-full flex-wrap items-start gap-4 rounded-2xl border border-neutral-700/80 bg-gradient-to-br from-neutral-900 via-neutral-900 to-neutral-950 p-4 text-neutral-200 shadow-xl shadow-black/10"
+      ? "mb-3 flex w-full max-w-full flex-wrap items-start gap-4 rounded-2xl border border-emerald-500/20 bg-gradient-to-br from-neutral-900 via-neutral-900 to-emerald-950/30 p-4 text-neutral-200 shadow-xl shadow-emerald-950/20"
       : `mb-3 ${compact ? "inline-flex w-fit" : "flex w-full"} max-w-full items-center gap-3 rounded-xl border border-neutral-700/80 bg-neutral-900/80 p-3 text-neutral-200 shadow-sm`
     }>
       <DocumentFileBadge file={file} large={isZip} />
       <div className="min-w-0 flex-1">
         {isZip && (
-          <p className="mb-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-neutral-400">
-            Generated project
-          </p>
+          <div className="mb-1 flex flex-wrap items-center gap-2">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-emerald-200">
+              Generated project
+            </p>
+            {file.projectVerification?.kind === "application" && file.projectVerification.checks.length > 0 && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-200">
+                <Check size={11} aria-hidden="true" />
+                Verified
+              </span>
+            )}
+            {file.projectVerification?.kind === "static" && (
+              <span className="rounded-full bg-neutral-800 px-2 py-0.5 text-[10px] font-medium text-neutral-300">
+                Static project
+              </span>
+            )}
+          </div>
         )}
         <p
           className={`${compact && !isZip ? "max-w-[min(30rem,calc(100vw-14rem))]" : "max-w-full"} truncate text-sm font-medium text-neutral-100`}
@@ -584,34 +600,6 @@ function ChatDocumentCard({
               ? `ZIP archive${file.fileSize ? ` · ${formatFileSize(file.fileSize)}` : ""}`
               : "Document"}
         </p>
-        {isZip && (
-          <div className="mt-4 space-y-2" role="group" aria-label="Project verification">
-            <p className="text-[11px] font-medium uppercase tracking-wide text-neutral-400">
-              Verification
-            </p>
-            {file.projectVerification?.kind === "application" && file.projectVerification.checks.length > 0 ? (
-              <div className="flex flex-wrap gap-2">
-                {file.projectVerification.checks.map((check) => (
-                  <span
-                    key={check}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-300"
-                  >
-                    <Check size={12} aria-hidden="true" />
-                    {check} passed
-                  </span>
-                ))}
-              </div>
-            ) : file.projectVerification?.kind === "static" ? (
-              <span className="inline-flex rounded-full bg-neutral-800 px-2.5 py-1 text-[11px] text-neutral-300">
-                Static project · npm checks not required
-              </span>
-            ) : (
-              <span className="text-xs text-neutral-500">
-                Verification details are unavailable for this archive.
-              </span>
-            )}
-          </div>
-        )}
       </div>
       {isZip ? (
         <button
@@ -1343,39 +1331,57 @@ function FormattedMessage({
   return output;
 }
 
-function ProgressiveResponse({ content, children }: { content: string; children: ReactNode }) {
-  const responseRef = useRef<HTMLDivElement | null>(null);
-  const [visibleHeight, setVisibleHeight] = useState(0);
+function ProgressiveResponse({
+  content,
+  children,
+}: {
+  content: string;
+  children: (visibleContent: string) => ReactNode;
+}) {
+  const measurementRef = useRef<HTMLDivElement | null>(null);
+  const [visibleContent, setVisibleContent] = useState("");
 
   useEffect(() => {
-    const response = responseRef.current;
-    if (!response) return;
+    const measurement = measurementRef.current;
+    if (!measurement) return;
 
-    setVisibleHeight(0);
-    let revealedHeight = 0;
-    const lineHeight = Number.parseFloat(window.getComputedStyle(response).lineHeight) || 28;
-    const fullHeight = response.scrollHeight;
+    const words = content.match(/\s*\S+\s*/g) ?? [];
+    if (!words.length) {
+      setVisibleContent(content);
+      return;
+    }
+
+    setVisibleContent("");
+    let revealedContent = "";
+    let revealedWords = 0;
+    const lineHeight = Number.parseFloat(window.getComputedStyle(measurement).lineHeight) || 28;
+    const previousDuration = Math.ceil(measurement.scrollHeight / (lineHeight * 2)) * 400;
+    const wordDelay = previousDuration / words.length;
     let timeoutId: number;
 
-    const revealNextLines = () => {
-      revealedHeight = Math.min(revealedHeight + lineHeight * 2, fullHeight);
-      setVisibleHeight(revealedHeight);
-      if (revealedHeight < fullHeight) {
-        timeoutId = window.setTimeout(revealNextLines, 400);
+    const revealNextWord = () => {
+      revealedContent += words[revealedWords];
+      revealedWords += 1;
+      setVisibleContent(revealedContent);
+      if (revealedWords < words.length) {
+        timeoutId = window.setTimeout(revealNextWord, wordDelay);
       }
     };
 
-    timeoutId = window.setTimeout(revealNextLines, 400);
+    timeoutId = window.setTimeout(revealNextWord, wordDelay);
     return () => window.clearTimeout(timeoutId);
   }, [content]);
 
   return (
-    <div
-      ref={responseRef}
-      className="overflow-hidden leading-7 transition-[max-height] duration-400 ease-out motion-reduce:transition-none"
-      style={{ maxHeight: `${visibleHeight}px` }}
-    >
-      {children}
+    <div className="relative leading-7">
+      <div
+        ref={measurementRef}
+        aria-hidden="true"
+        className="pointer-events-none invisible absolute left-0 top-0 w-full select-none"
+      >
+        {children(content)}
+      </div>
+      <div>{children(visibleContent)}</div>
     </div>
   );
 }
@@ -2929,17 +2935,10 @@ export default function ChatWindow() {
         content: getPromptActionMessageContent(message),
       }));
     if (userMessages.length === 0) return;
-    const firstPromptTitle = userMessages[0].content.slice(0, 60);
-    const legacyPromptTitle = userMessages
-      .map((message) => message.content)
-      .join("\n")
-      .replace(/\s+/g, " ")
-      .split(" ")
-      .slice(0, 6)
-      .join(" ")
-      .replace(/[^\w\s-]/g, "")
-      .trim()
-      .slice(0, 60);
+    const firstPromptTitle = createFallbackTitle(
+      userMessages.map((message) => message.content),
+    );
+    const legacyPromptTitle = cleanTitleText(userMessages[0].content);
     const existingTitle = existingTitleOverride ??
       histories.find((history) => history.id === historyId)?.title;
     const isPlaceholderTitle = !existingTitle ||
@@ -2989,11 +2988,7 @@ export default function ChatWindow() {
         titleGenerationStartedRef.current.delete(historyId);
         return;
       }
-      const title = data.title
-        .replace(/^[\s"*'`–-]+|[\s"*'`–-]+$/g, "")
-        .replace(/\s+/g, " ")
-        .slice(0, 60)
-        .trim();
+      const title = cleanTitleText(data.title);
       const metaTitlePattern =
         /^(?:title(?:\s+generation)?|conversation(?:\s+title)?|chat(?:\s+title)?|here(?:['’]s|\s+is)\s+(?:a\s+)?(?:title|conversation)|i(?:['’]d)?\s+(?:title|suggest)|generated?\s+title)\b/i;
       const hasMetaTitleText =
@@ -3544,10 +3539,17 @@ export default function ChatWindow() {
       const projectVerification = parseProjectVerificationHeader(
         response.headers.get("X-Project-Verification"),
       );
+      const projectReply = decodeURIComponent(response.headers.get("X-Project-Message") || "") ||
+        "Your project is ready to download.";
+      const verificationSummary = projectVerification?.kind === "application" &&
+        projectVerification.checks.length > 0
+        ? `\n\n**Verification passed**\n${projectVerification.checks.map((check) => `- ${check} passed`).join("\n")}`
+        : projectVerification?.kind === "static"
+          ? "\n\n**Verification:** Static project; npm checks were not required."
+          : "";
       const assistantMessage: Message = {
         role: "assistant",
-        content: decodeURIComponent(response.headers.get("X-Project-Message") || "") ||
-          "Your project is ready to download.",
+        content: `${projectReply}${verificationSummary}`,
         createdAt: Date.now(),
         file: null,
         documentFiles: [{
@@ -5776,14 +5778,16 @@ export default function ChatWindow() {
                   index === latestAssistantMessageIndex &&
                   index > 0 ? (
                     <ProgressiveResponse content={message.content}>
-                      <FormattedMessage
-                        content={message.content}
-                        onCopyCode={(code) => void copyText(code, index)}
-                        onCreateProjectZip={isPrimaryAgentSession
-                          ? (code) => void sendMessage("Create a downloadable project ZIP from this code.", undefined, code)
-                          : undefined}
-                        projectZipDisabled={loading || Boolean(pendingFile)}
-                      />
+                      {(visibleContent) => (
+                        <FormattedMessage
+                          content={visibleContent}
+                          onCopyCode={(code) => void copyText(code, index)}
+                          onCreateProjectZip={isPrimaryAgentSession
+                            ? (code) => void sendMessage("Create a downloadable project ZIP from this code.", undefined, code)
+                            : undefined}
+                          projectZipDisabled={loading || Boolean(pendingFile)}
+                        />
+                      )}
                     </ProgressiveResponse>
                   ) : (
                     <FormattedMessage
