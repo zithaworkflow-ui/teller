@@ -1,7 +1,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { ArrowUpRight } from "lucide-react";
-import metallicTEmblem from "../T.png";
+import gropeEmblem from "../Grope.png";
 
 const capabilities = ["Research", "Writing", "Ideas", "Code"];
 
@@ -16,14 +16,14 @@ export default function HomePage() {
 
       <div className="mx-auto flex min-h-dvh max-w-7xl flex-col px-5 sm:px-8">
         <header className="flex items-center justify-between border-b border-white/[0.09] py-5">
-          <Link href="/" aria-label="T home" className="flex items-center gap-3">
+          <Link href="/" aria-label="Grope home" className="flex items-center gap-3">
             <Image
-              src={metallicTEmblem}
+              src={gropeEmblem}
               alt=""
               priority
               className="h-10 w-10 rounded-full object-cover drop-shadow-[0_0_16px_rgba(59,130,246,0.3)]"
             />
-            <span className="text-sm font-semibold tracking-[0.18em]">T</span>
+            <span className="text-sm font-semibold tracking-[0.18em]">Grope</span>
           </Link>
 
           <nav aria-label="Main navigation" className="flex items-center gap-3 sm:gap-6">
@@ -78,8 +78,8 @@ export default function HomePage() {
             <div className="relative overflow-hidden rounded-[1.75rem] border border-blue-100/15 bg-[#080808]/90 p-2 shadow-[0_32px_100px_rgba(0,0,0,0.55)] backdrop-blur-xl sm:rounded-[2rem] sm:p-3">
               <div className="relative overflow-hidden rounded-[1.25rem] bg-black sm:rounded-[1.5rem]">
                 <Image
-                  src={metallicTEmblem}
-                  alt="A futuristic metallic T emblem"
+                  src={gropeEmblem}
+                  alt="The Grope metallic emblem"
                   width={1536}
                   height={1024}
                   priority

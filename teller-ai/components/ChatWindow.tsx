@@ -49,7 +49,7 @@ import {
 } from "lucide-react";
 import katex from "katex";
 import "katex/dist/katex.min.css";
-import metallicTEmblem from "../T.png";
+import gropeEmblem from "../Grope.png";
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { encodeAudioChunksToWav } from "@/lib/recording-audio";
 import { getExplicitMemoryRequest } from "@/lib/user-memory";
@@ -4613,7 +4613,7 @@ export default function ChatWindow() {
           <div className="mb-4">
             <div className="mb-2 flex h-10 items-center justify-between">
               <Image
-                src={metallicTEmblem}
+                src={gropeEmblem}
                 alt=""
                 priority
                 className="h-10 w-10 rounded-full object-cover drop-shadow-[0_0_16px_rgba(59,130,246,0.3)]"

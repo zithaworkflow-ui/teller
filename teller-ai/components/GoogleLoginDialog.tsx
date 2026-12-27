@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import { useEffect, useState } from "react";
-import metallicTEmblem from "../T.png";
+import gropeEmblem from "../Grope.png";
 
 export default function GoogleLoginDialog({
   isOpen,
@@ -65,7 +65,7 @@ export default function GoogleLoginDialog({
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-start gap-3">
             <Image
-              src={metallicTEmblem}
+              src={gropeEmblem}
               alt=""
               className="h-10 w-10 shrink-0 rounded-full object-cover"
             />

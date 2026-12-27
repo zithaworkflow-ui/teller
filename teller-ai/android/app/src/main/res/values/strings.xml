@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">Teller AI</string>
-    <string name="title_activity_main">Teller AI</string>
+    <string name="app_name">Grope</string>
+    <string name="title_activity_main">Grope</string>
     <string name="package_name">com.teller.ai</string>
     <string name="custom_url_scheme">com.teller.ai</string>
 </resources>
