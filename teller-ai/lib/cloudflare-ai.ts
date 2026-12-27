@@ -2,6 +2,8 @@ import Cloudflare from "cloudflare";
 
 export const CLOUDFLARE_DEFAULT_CHAT_MODEL =
   "@cf/zai-org/glm-4.7-flash";
+export const CLOUDFLARE_DEFAULT_TITLE_MODEL =
+  "@cf/zai-org/glm-4.7-flash";
 export const CLOUDFLARE_DEFAULT_IMAGE_ANALYSIS_MODEL =
   "@cf/meta/llama-3.2-11b-vision-instruct";
 export const CLOUDFLARE_DEFAULT_TRANSCRIPTION_MODEL =

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { callCloudflareModelCompletion } from "@/lib/cloudflare-chat";
-import { CLOUDFLARE_DEFAULT_CHAT_MODEL } from "@/lib/cloudflare-ai";
+import { CLOUDFLARE_DEFAULT_TITLE_MODEL } from "@/lib/cloudflare-ai";
 import {
   createFallbackTitle,
   normalizeConversationTitle,
@@ -86,8 +86,7 @@ export async function POST(req: Request) {
         ],
         temperature: 0.2,
       }, process.env.CLOUDFLARE_TITLE_MODEL?.trim() ||
-        process.env.CLOUDFLARE_CHAT_MODEL?.trim() ||
-        CLOUDFLARE_DEFAULT_CHAT_MODEL);
+        CLOUDFLARE_DEFAULT_TITLE_MODEL);
 
       const title = normalizeConversationTitle(readModelTitle(titleResult));
       return NextResponse.json({ title: title || fallbackTitle });
