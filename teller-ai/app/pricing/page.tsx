@@ -39,7 +39,7 @@ export default function PricingPage() {
 
           <PricingCard
             name="Pro"
-            price="R19/mo"
+            price="R11/mo"
             paypalPlan="pro-monthly"
             features={[
               "1,000 messages per month",
@@ -54,7 +54,7 @@ export default function PricingPage() {
 
           <PricingCard
             name="Business"
-            price="R11/mo"
+            price="R19/mo"
             paypalPlan="business-monthly"
             features={[
               "5,000 messages per month",
@@ -68,7 +68,7 @@ export default function PricingPage() {
 
           <PricingCard
             name="Pro (Yearly)"
-            price="R228/yr"
+            price="R132/yr"
             paypalPlan="pro-yearly"
             features={[
               "1,000 messages per month",
@@ -82,7 +82,7 @@ export default function PricingPage() {
 
           <PricingCard
             name="Business (Yearly)"
-            price="R132/yr"
+            price="R228/yr"
             paypalPlan="business-yearly"
             features={[
               "5,000 messages per month",
