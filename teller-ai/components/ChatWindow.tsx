@@ -49,7 +49,6 @@ import {
 } from "lucide-react";
 import katex from "katex";
 import "katex/dist/katex.min.css";
-import gropeEmblem from "../Grope.png";
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { cleanTitleText, createFallbackTitle, isValidConversationTitle } from "@/lib/title-generation";
 import { encodeAudioChunksToWav } from "@/lib/recording-audio";
@@ -751,7 +750,7 @@ function resizePromptInput(textarea: HTMLTextAreaElement | null) {
 function getModeGreeting(agent: AgentMode) {
   if (agent === "maps") return "Hi! I’m CyberMaps. What place or route would you like to explore?";
   if (agent === "monday") return "Hi! I’m your monday.com agent. What would you like to find or manage?";
-  if (agent === "code") return "Hi! I’m Code Fixer. What should I inspect or fix in the Teller repository?";
+  if (agent === "code") return "Hi! I’m Code Fixer. What should I inspect or fix in the Grod repository?";
   return getTellerGreeting();
 }
 
@@ -988,7 +987,7 @@ function getMarkdownTableAlignments(delimiterLine: string, columnCount: number) 
 function getImageDownloadFilename(imageUrl: string, index: number) {
   const mediaType = imageUrl.match(/^data:(image\/[a-z0-9.+-]+)/i)?.[1]?.toLowerCase();
   const extension = mediaType?.slice("image/".length) || "png";
-  return `grope-generated-${index + 1}.${extension === "jpeg" ? "jpg" : extension}`;
+  return `grod-generated-${index + 1}.${extension === "jpeg" ? "jpg" : extension}`;
 }
 
 function getImageContentType(imageUrl: string) {
@@ -1178,6 +1177,30 @@ async function readResearchResponse(
   return payload;
 }
 
+function CopyCodeButton({ onCopy }: { onCopy: () => void }) {
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!copied) return;
+    const timeoutId = window.setTimeout(() => setCopied(false), 1400);
+    return () => window.clearTimeout(timeoutId);
+  }, [copied]);
+
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        onCopy();
+        setCopied(true);
+      }}
+      className="select-none rounded bg-neutral-800 px-2 py-1 text-[11px] leading-4 text-neutral-200 hover:bg-neutral-700"
+      aria-label={copied ? "Code copied" : "Copy code"}
+    >
+      {copied ? "Copied" : "Copy"}
+    </button>
+  );
+}
+
 function FormattedMessage({
   content,
   onCopyCode,
@@ -1322,17 +1345,7 @@ function FormattedMessage({
                   Create project ZIP
                 </button>
               )}
-              {showCodeCopy && (
-                <button
-                  type="button"
-                  onClick={() => onCopyCode(code)}
-                  className="select-none rounded bg-neutral-800 px-2 py-1 text-xl leading-none text-neutral-200 hover:bg-neutral-700"
-                  aria-label="Copy code"
-                  title="Copy code"
-                >
-                  ⧉
-                </button>
-              )}
+              {showCodeCopy && <CopyCodeButton onCopy={() => onCopyCode(code)} />}
             </div>
           </div>
           <pre className="max-h-64 overflow-auto p-2 text-[11px] leading-5 text-emerald-100"><code>{code}</code></pre>
@@ -1775,7 +1788,7 @@ export default function ChatWindow() {
   const [, setDailyImageLimit] = useState(5);
   const [confirmingActionId, setConfirmingActionId] = useState<string | null>(null);
   const accountProfile = {
-    name: user?.name || "Teller User",
+    name: user?.name || "Grod User",
     email: user?.email || "user@example.com",
     picture:
       profilePicture ||
@@ -1860,6 +1873,44 @@ export default function ChatWindow() {
   useEffect(() => {
     setIsMounted(true);
   }, []);
+
+  const [showScrollDown, setShowScrollDown] = useState(false);
+
+  const updateScrollDown = useCallback(() => {
+    const container = messagesScrollRef.current;
+    if (!container) return;
+    setShowScrollDown(container.scrollHeight - container.scrollTop - container.clientHeight > 200);
+  }, []);
+
+  useEffect(() => {
+    const container = messagesScrollRef.current;
+    if (!container?.firstElementChild) return;
+    const observer = new ResizeObserver(updateScrollDown);
+    observer.observe(container);
+    observer.observe(container.firstElementChild);
+    return () => observer.disconnect();
+  }, [activeHistoryId, isImageHistoryOpen, isToolsOpen, updateScrollDown]);
+
+  useEffect(() => {
+    if (!isAttachmentMenuOpen && !isThemeMenuOpen) return;
+    const closeMenus = () => {
+      setIsAttachmentMenuOpen(false);
+      setIsThemeMenuOpen(false);
+    };
+    const handlePointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Element && event.target.closest("[data-popover]")) return;
+      closeMenus();
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") closeMenus();
+    };
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [isAttachmentMenuOpen, isThemeMenuOpen]);
 
   useEffect(() => {
     if (!authReady) return;
@@ -3479,7 +3530,7 @@ export default function ChatWindow() {
             }));
           }, () => markDecisionPlanning(requestHistoryId))
         : await response.json() as ChatResponsePayload;
-      if (!response.ok) throw new Error(data.error || "Teller could not complete that request.");
+      if (!response.ok) throw new Error(data.error || "Grod could not complete that request.");
       return data;
     };
     const runCodeGeneration = async (automatic: boolean, projectSourceCode?: string) => {
@@ -4393,7 +4444,12 @@ export default function ChatWindow() {
   }
 
   async function copyText(text: string, index: number) {
-    await navigator.clipboard.writeText(text);
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      setSpeechError("Could not copy to the clipboard.");
+      return;
+    }
     setCopiedMessage(index);
     window.setTimeout(() => setCopiedMessage((current) => current === index ? null : current), 1400);
   }
@@ -4511,7 +4567,7 @@ export default function ChatWindow() {
     setSelectedWriteTemplatePrompt(null);
     promptUndoStackRef.current = [];
     setPendingFile(message.file || null);
-    window.setTimeout(() => document.querySelector<HTMLInputElement>("input[placeholder='Ask Grope anything...']")?.focus(), 0);
+    window.setTimeout(() => promptInputRef.current?.focus(), 0);
   }
 
   async function submitImageEdit() {
@@ -4580,7 +4636,7 @@ export default function ChatWindow() {
       ? "monday.com"
       : activeAgent === "code"
         ? "Code Fixer"
-        : "Grope";
+        : "Grod";
   const normalizedHistorySearchQuery = historySearchQuery.trim().toLocaleLowerCase();
   const matchingModeHistories = modeHistories.filter((history) => (
     !normalizedHistorySearchQuery ||
@@ -4736,16 +4792,11 @@ export default function ChatWindow() {
 
   return (
     <div data-theme={theme} className="chat-viewport flex min-h-0 min-w-0 select-none overflow-hidden bg-neutral-900 text-white">
-      <aside className={`fixed inset-y-0 left-0 z-40 w-72 transform border-r border-neutral-800 bg-neutral-900 p-4 transition-[transform,box-shadow,border-color] duration-300 ease-out hover:border-sky-400/20 hover:shadow-[4px_0_24px_rgba(56,189,248,0.08)] active:scale-[0.995] md:static md:translate-x-0 ${isHistoryVisible ? 'md:block' : 'md:hidden'} ${isSidebarOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0"}`} aria-hidden={!isSidebarOpen && true}>
+      <aside className={`fixed inset-y-0 left-0 z-40 w-72 transform border-r border-neutral-800 bg-neutral-900 p-4 transition-[transform,box-shadow,border-color,visibility] duration-300 ease-out hover:border-sky-400/20 hover:shadow-[4px_0_24px_rgba(56,189,248,0.08)] md:static md:translate-x-0 ${isHistoryVisible ? 'md:block' : 'md:hidden'} ${isSidebarOpen ? "translate-x-0" : "-translate-x-full max-md:invisible md:translate-x-0"}`}>
         <div className="flex h-full flex-col">
           <div className="mb-4">
             <div className="mb-2 flex h-10 items-center justify-between">
-              <Image
-                src={gropeEmblem}
-                alt=""
-                priority
-                className="h-10 w-10 rounded-full object-cover drop-shadow-[0_0_16px_rgba(59,130,246,0.3)]"
-              />
+              <span className="px-1 text-xl font-bold tracking-tight text-white">Grod</span>
               <div className="flex items-center gap-1">
                 <button className="flex h-9 w-9 items-center justify-center rounded-md text-neutral-300 transition hover:bg-neutral-800 hover:text-white md:hidden" onClick={() => setIsSidebarOpen(false)} aria-label="Close sidebar" title="Close sidebar">
                   <PanelLeftClose size={18} aria-hidden="true" />
@@ -5118,7 +5169,7 @@ export default function ChatWindow() {
                   Upgrade
                 </PayPalUpgradeButton>
               )}
-              <div className="relative">
+              <div className="relative" data-popover>
                 <button
                   type="button"
                   onClick={() => setIsThemeMenuOpen((open) => !open)}
@@ -5257,7 +5308,7 @@ export default function ChatWindow() {
                       <div className="mb-3 flex items-center justify-between gap-3">
                         <div>
                           <h2 id="installed-tools-heading" className="text-lg font-semibold text-white">Installed addons</h2>
-                          <p className="mt-1 text-sm text-neutral-500">Connected apps ready for Teller to use.</p>
+                          <p className="mt-1 text-sm text-neutral-500">Connected apps ready for Grod to use.</p>
                         </div>
                         <span className="rounded-full border border-neutral-700 px-2.5 py-1 text-xs text-neutral-400">
                           {integrationToolkits.filter(isToolkitInstalled).length} installed
@@ -5622,7 +5673,7 @@ export default function ChatWindow() {
                           </button>
                           <a
                             href={selectedHistoryPreview.image.imageUrl}
-                            download={`grope-generated-${selectedHistoryPreview.image.id}.png`}
+                            download={`grod-generated-${selectedHistoryPreview.image.id}.png`}
                             className="rounded-lg border border-neutral-700 px-3 py-2 text-xs text-neutral-200 hover:bg-neutral-800"
                           >
                             Download
@@ -5678,6 +5729,7 @@ export default function ChatWindow() {
         <div
           ref={messagesScrollRef}
           data-chat-messages="true"
+          onScroll={updateScrollDown}
           className={`min-h-0 ${
             isMainAgentWelcome ? "flex-none overflow-visible" : "flex-1 overflow-y-auto"
           } ${isMainAgentWelcome ? "-translate-y-8" : ""} p-4 modern-scroll`}
@@ -5696,10 +5748,8 @@ export default function ChatWindow() {
                   }`
                   : message.file?.type.startsWith("image/")
                     ? "group ml-auto flex w-fit min-w-0 max-w-[85%] flex-col self-end text-left [overflow-wrap:anywhere]"
-                    : `group ml-auto w-fit min-w-0 max-w-[85%] self-end overflow-hidden rounded-[2rem] p-4 text-left [overflow-wrap:anywhere] shadow-md transition-transform duration-300 ease-out hover:scale-[1.015] active:scale-[0.99] motion-reduce:transition-none ${
-                        message.promptAction
-                          ? "bg-neutral-800 shadow-black/30"
-                          : "bg-blue-600 shadow-blue-950/30"
+                    : `group ml-auto w-fit min-w-0 max-w-[85%] self-end overflow-hidden rounded-3xl rounded-br-lg px-4 py-2.5 text-left [overflow-wrap:anywhere] ${
+                        message.promptAction ? "bg-neutral-800" : "bg-blue-600"
                       }`}
               >
                 {message.role === "user" && message.file && (
@@ -5740,7 +5790,7 @@ export default function ChatWindow() {
                     {message.role === "assistant" && (
                       <a
                         href={message.videoUrl}
-                        download={`teller-video-${index + 1}.mp4`}
+                        download={`grod-video-${index + 1}.mp4`}
                         className="mt-3 inline-flex w-fit items-center gap-2 rounded-xl border border-neutral-700 bg-neutral-900/80 px-3 py-2 text-xs text-neutral-200 transition hover:border-neutral-500 hover:bg-neutral-800"
                       >
                         <Download size={14} aria-hidden="true" />
@@ -6005,8 +6055,10 @@ export default function ChatWindow() {
                   ) : (
                     <button type="button" onClick={() => editMessage(message, index)} className="rounded px-1 text-xl leading-none text-neutral-300 hover:text-white" aria-label="Edit message" title="Edit message">✎</button>
                   )}
+                </div>
+                )}
                   {message.pendingAction && (
-                    <div className="mt-4 rounded-lg border border-amber-400/30 bg-amber-400/5 p-3 text-sm">
+                    <div className="mt-3 rounded-xl border border-amber-400/30 bg-amber-400/5 p-3 text-sm">
                       <p className="font-medium text-amber-100">
                         {message.pendingAction.type === "documentero.generate_document" ||
                         message.pendingAction.type === "office_word.create_document" ||
@@ -6058,8 +6110,6 @@ export default function ChatWindow() {
                       </div>
                     </div>
                   )}
-                </div>
-                )}
                 {voiceReplyError?.index === index &&
                   voiceReplyError.historyId === activeHistoryId &&
                   voiceReplyError.content === getVoiceContent(message) && (
@@ -6090,8 +6140,8 @@ export default function ChatWindow() {
                 aria-label={isGeneratingImage
                   ? `Estimated image generation progress: ${imageGenerationProgress}%`
                   : researchSites.length > 0
-                    ? `Researching ${researchSites.length} websites; Grope is thinking`
-                    : "Grope is thinking"}
+                    ? `Researching ${researchSites.length} websites; Grod is thinking`
+                    : "Grod is thinking"}
               >
                 {activeAgent === "teller" && researchSites.length > 0 && (
                   <div
@@ -6156,13 +6206,21 @@ export default function ChatWindow() {
 
         <div className={`${isMainAgentWelcome ? "shrink-0" : "sticky bottom-0 z-20"} px-2 py-1.5 sm:bottom-3 sm:px-6 sm:py-3`}>
           <div className="relative mx-auto w-full min-w-0 max-w-3xl">
-            <p className="pointer-events-none absolute bottom-full left-0 right-0 mb-1 px-3 text-center text-xs text-neutral-500">
-              Grope can make mistakes. Check important information.{" "}
-              {hasSession
-                ? "To save a memory, start a message with “Remember that…”"
-                : "Sign in to save personal memories."}
-            </p>
-            <div className="rounded-2xl bg-neutral-900/95 p-1.5 shadow-[0_16px_48px_rgba(0,0,0,0.45)] backdrop-blur-2xl sm:rounded-[2rem] sm:p-2">
+            {showScrollDown && !loading && !isMainAgentWelcome && (
+              <button
+                type="button"
+                onClick={() => messagesScrollRef.current?.scrollTo({
+                  top: messagesScrollRef.current.scrollHeight,
+                  behavior: "smooth",
+                })}
+                className="absolute bottom-full left-1/2 mb-2 flex h-9 w-9 -translate-x-1/2 items-center justify-center rounded-full border border-neutral-700 bg-neutral-900 text-neutral-200 shadow-lg hover:bg-neutral-800"
+                aria-label="Scroll to latest message"
+                title="Scroll to latest message"
+              >
+                <ChevronDown size={18} aria-hidden="true" />
+              </button>
+            )}
+            <div className="rounded-3xl border border-neutral-800 bg-neutral-900/95 p-1.5 transition-colors focus-within:border-neutral-600 shadow-[0_16px_48px_rgba(0,0,0,0.45)] backdrop-blur-2xl sm:p-2">
                 {showImageLoginPrompt && authReady && !hasSession && (
                   <div className="mb-1 flex items-center gap-3 rounded-xl border border-fuchsia-500/30 bg-fuchsia-950/30 px-3 py-2.5" role="alert">
                     <div className="min-w-0 flex-1">
@@ -6363,7 +6421,7 @@ export default function ChatWindow() {
                   </div>
                 </div>}
                 <div className="flex min-w-0 items-end gap-1 sm:gap-2">
-                <div className="relative order-1 shrink-0 self-center">
+                <div className="relative order-1 shrink-0 self-end" data-popover>
                   <input
                     ref={photoInputRef}
                     type="file"
@@ -6496,10 +6554,9 @@ export default function ChatWindow() {
                         ? "Describe the code you want to write..."
                         : selectedPromptAction
                           ? "Complete your prompt..."
-                          : "Ask Grope anything..."
+                          : "Ask Grod anything..."
                     }
                     value={input}
-                    disabled={loading}
                     onChange={(event) => {
                       const nextInput = event.target.value;
                       updatePromptInput(nextInput);
@@ -6523,17 +6580,17 @@ export default function ChatWindow() {
                     onMouseUp={(event) => rememberPromptSelection(event.currentTarget)}
                     onKeyUp={(event) => rememberPromptSelection(event.currentTarget)}
                     onKeyDown={(e) => {
-                      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+                      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z") {
                         e.preventDefault();
                         undoPromptEdit();
                         return;
                       }
-                      if (e.key === "Enter" && !e.shiftKey) {
+                      if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                         e.preventDefault();
                         void sendMessage();
                       }
                     }}
-                    aria-label="Message Grope"
+                    aria-label="Message Grod"
                   />
                 )}
 
@@ -6690,6 +6747,12 @@ export default function ChatWindow() {
                 )}
                 {speechError && <p className="px-3 pt-2 text-xs text-rose-300" role="alert">{speechError}</p>}
             </div>
+            <p className="mt-1.5 px-3 text-center text-xs text-neutral-500">
+              Grod can make mistakes. Check important information.{" "}
+              {hasSession
+                ? "To save a memory, start a message with “Remember that…”"
+                : "Sign in to save personal memories."}
+            </p>
           </div>
         </div>
         </div>
