@@ -9,9 +9,12 @@ import {
   type CradenMessage,
   type CradenToolCall,
 } from "@/lib/ai";
-import { hasNvidiaChatProvider } from "@/lib/nvidia-chat";
-import { getNvidiaComposioDiscoveryModel } from "@/lib/nvidia-ai";
-import { analyzeImageWithNvidia } from "@/lib/nvidia-image";
+import {
+  getCloudflareDiscoveryModel,
+  hasCloudflareChatProvider,
+} from "@/lib/cloudflare-chat";
+import { isCloudflareAIConfigured } from "@/lib/cloudflare-ai";
+import { analyzeImageWithCloudflare } from "@/lib/cloudflare-image-analysis";
 import {
   inferDocumentIntent,
   requestsImagesInDocument,
@@ -90,6 +93,10 @@ import {
   type PowerPointPendingAction,
 } from "@/lib/composio";
 import { classifyToolIntent } from "@/lib/tool-intent";
+import {
+  isShortAffirmativeReply,
+  isStandaloneAcknowledgement,
+} from "@/lib/chat-acknowledgement";
 import { classifyAssistantErrorIntent } from "@/lib/error-intent";
 import { classifyImageGenerationIntent } from "@/lib/image-intent";
 import {
@@ -101,14 +108,13 @@ import {
   CODE_AGENT_GITHUB_REPOSITORY,
   isAllowedCodeAgentAction,
 } from "@/lib/code-agent";
+import { extractAnswerChoices } from "@/lib/answer-choices";
 
 export const runtime = "nodejs";
 
 const ANSWER_CHOICES_PROMPT =
   "After the final answer, append an <answer_choices> block only when you can offer up to three concise, distinct choices that are either plausible predictions of what the user may naturally reply next based on the conversation, or valid direct responses to a specific question or offer you explicitly made in your final answer. Each choice must be written in the user's voice as something they could send. Never put a question addressed to the user in a choice: answer your own question with plausible user replies instead (for example, if you ask which operating system they use, offer grounded replies like 'Windows' or 'macOS', not 'What operating system do you use?'). Likewise, if you offer to check a manual, the reply could be 'Yes, check the manual', not 'Should I check the manual?'. Do not invent interests, actions, or follow-up topics the user has not indicated. If no choices clearly meet these rules, omit the block. Put one choice per line. Do not mention this block or include it in intermediate tool-call messages.";
 
-const QUESTION_START =
-  /^(?:what|why|when|where|who|whom|whose|which|how|can|could|would|should|do|does|did|is|are|am|was|were|will|shall|have|has|had)\b/i;
 const MAX_TOOL_CALLS_PER_REQUEST = 12;
 const MAX_TOOL_TURNS_PER_REQUEST = 8;
 const GOOGLE_MAPS_EMBED_TOOL_SLUG = "GOOGLE_MAPS_MAPS_EMBED_API";
@@ -119,8 +125,6 @@ const COMPOSIO_META_TOOL_SLUGS = [
   "COMPOSIO_MULTI_EXECUTE_TOOL",
 ];
 type ChatAgent = "teller" | "maps" | "monday" | "code";
-const SHORT_AFFIRMATIVE_REPLY =
-  /^(?:(?:yes|yeah|yep|sure)(?:[, ]+please)?|please(?: do)?|go ahead|do (?:it|that)|that works|sounds good|approved|confirm(?:ed)?|proceed|continue|done|okay|ok|let['’]s do it)[.! ]*$/i;
 
 function isAppActionDetailsReply(reply: string, assistantMessage: string) {
   const assistantRequestedDetails =
@@ -269,31 +273,6 @@ function extractComposioSkills(result: unknown) {
   return Array.from(new Set(skills));
 }
 
-function extractAnswerChoices(content: string) {
-  const match = content.match(
-    /<answer_choices>\s*([\s\S]*?)\s*<\/answer_choices>\s*$/i,
-  );
-  if (!match || match.index === undefined) {
-    return { reply: content, choices: [] as string[] };
-  }
-
-  const choices = match[1]
-    .split(/\r?\n/)
-    .map((line) => line.replace(/^\s*(?:[-*]\s*|\d+[.)]\s*)/, "").trim())
-    .filter((choice) => (
-      choice.length > 0 &&
-      choice.length <= 180 &&
-      !choice.includes("?") &&
-      !QUESTION_START.test(choice)
-    ))
-    .slice(0, 3);
-
-  return {
-    reply: content.slice(0, match.index).trimEnd(),
-    choices,
-  };
-}
-
 function getComposioCommandIntent(command: string) {
   switch (command) {
     case "COMPOSIO_SEARCH_TOOLS":
@@ -424,13 +403,14 @@ function isRetryableModelError(error: unknown) {
         statusCode === 425 ||
         statusCode === 429 ||
         (statusCode >= 500 && statusCode <= 599))) ||
-    /NVIDIA chat request failed \((?:408|409|425|429|5\d\d)\)/i.test(message) ||
+    /Cloudflare Workers AI request failed \((?:408|409|425|429|5\d\d)\)/i.test(message) ||
     /\b(?:fetch failed|network error|ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket hang up)\b/i.test(message);
 }
 
 async function retryModelGeneration<T>(
   generate: () => Promise<T>,
   signal: AbortSignal,
+  onRetry?: (attempt: number, maxRetries: number) => void,
   maxRetries = 2,
 ): Promise<T> {
   for (let attempt = 0; ; attempt += 1) {
@@ -440,6 +420,7 @@ async function retryModelGeneration<T>(
     } catch (error) {
       if (!isRetryableModelError(error) || attempt >= maxRetries) throw error;
       console.error(`Transient AI generation failure; retrying (${attempt + 1}/${maxRetries}).`, error);
+      onRetry?.(attempt + 1, maxRetries);
       await new Promise((resolve) => setTimeout(resolve, 250 * (attempt + 1)));
     }
   }
@@ -763,6 +744,8 @@ async function runParallelResearch(
   signal: AbortSignal,
   historyId: string | null,
   persistGeneratedFiles: boolean,
+  onDecisionState: (isDeciding: boolean) => void,
+  onRetryState: (attempt: number, maxRetries: number) => void,
   codeAgentAnomalyReport: Pick<AnomalyEvent, "id" | "title" | "findings"> | null = null,
 ) {
   const isMapsAgent = agentMode === "maps";
@@ -778,15 +761,15 @@ async function runParallelResearch(
     typeof precedingMessage.content === "string" &&
     (
       (
-        SHORT_AFFIRMATIVE_REPLY.test(latestUserContent) &&
+        isShortAffirmativeReply(latestUserContent) &&
         isConnectedAppActionOffer(precedingMessage.content)
       ) ||
       isAppActionDetailsReply(latestUserContent, precedingMessage.content)
     )
       ? precedingMessage.content
       : undefined;
-  const isStandaloneAcknowledgement =
-    SHORT_AFFIRMATIVE_REPLY.test(latestUserContent) && !previousAssistantContext;
+  const standaloneAcknowledgement =
+    isStandaloneAcknowledgement(latestUserContent, previousAssistantContext);
   const isMicrosoftWordWorkflow = agentMode !== "code" && messages.some((message) => (
     typeof message.content === "string" &&
     /\b(?:microsoft\s+word|ms\s*word|msword|word\s+(?:document|file)|docx)\b/i.test(message.content)
@@ -926,9 +909,16 @@ async function runParallelResearch(
   const powerpointSourceText = powerpointSourceBuffer
     ? await readPowerPointPresentation(powerpointSourceBuffer, signal)
     : null;
-  const toolIntent = isStandaloneAcknowledgement
+  const toolIntent = standaloneAcknowledgement || !latestUserContent.trim()
     ? "CHAT_ONLY"
-    : await classifyToolIntent(latestUserContent, previousAssistantContext);
+    : await (async () => {
+        onDecisionState(true);
+        try {
+          return await classifyToolIntent(latestUserContent, previousAssistantContext);
+        } finally {
+          onDecisionState(false);
+        }
+      })();
   const hasComposioIntent =
     isSpecialtyAgent ||
     documentIntent ||
@@ -957,10 +947,16 @@ async function runParallelResearch(
       latestUserContent.length <= 4000
     ) {
       try {
-        const imageIntent = await classifyImageGenerationIntent(
-          latestUserContent,
-          Boolean(latestUserMessage?.imageUrl || latestUserMessage?.imageStoragePath),
-        );
+        onDecisionState(true);
+        let imageIntent: Awaited<ReturnType<typeof classifyImageGenerationIntent>>;
+        try {
+          imageIntent = await classifyImageGenerationIntent(
+            latestUserContent,
+            Boolean(latestUserMessage?.imageUrl || latestUserMessage?.imageStoragePath),
+          );
+        } finally {
+          onDecisionState(false);
+        }
         if (imageIntent.isImageGenerationIntent) {
           return {
             reply: response,
@@ -1004,6 +1000,7 @@ async function runParallelResearch(
             },
           ),
           signal,
+          onRetryState,
         );
         const recoveredErrorIntent = classifyAssistantErrorIntent(recoveredReply, Boolean(userId));
         if (recoveredErrorIntent === "NONE" && !containsPseudoToolCode(recoveredReply)) {
@@ -1012,6 +1009,7 @@ async function runParallelResearch(
         errorIntent = recoveredErrorIntent;
       } catch (error) {
         console.error(`Could not recover from an AI error response (attempt ${attempt + 1}/2):`, error);
+        if (attempt < 1) onRetryState(attempt + 1, 2);
       }
     }
 
@@ -1080,6 +1078,7 @@ async function runParallelResearch(
         },
       ),
       signal,
+      onRetryState,
     );
     const recovered = await recoverErrorResponse(response);
     const translatedReply = translateComposioToolCommands(
@@ -1382,7 +1381,7 @@ async function runParallelResearch(
           userMemory,
           ...(isComposioDiscoveryTurn
             ? {
-                model: getNvidiaComposioDiscoveryModel(),
+                model: getCloudflareDiscoveryModel(),
                 toolChoice: "required" as const,
               }
             : {}),
@@ -1430,7 +1429,7 @@ async function runParallelResearch(
                     ...(!isSpecialtyAgent
                       ? ["For document and file requests, search the user's current Tools-page app catalog for matching actions."]
                       : []),
-                    "Do not execute actions or write the final response; the NVIDIA chat model will continue after receiving your discovery results.",
+                    "Do not execute actions or write the final response; the Cloudflare chat model will continue after receiving your discovery results.",
                   ].join(" "),
                 ]
               : []),
@@ -1585,16 +1584,19 @@ async function runParallelResearch(
           ].join(" "),
           }),
           signal,
+          onRetryState,
         );
         break;
       } catch (error) {
         const affordableTokens = getAffordableOutputTokens(error);
         if (affordableTokens && (!maxTokens || affordableTokens < maxTokens)) {
           maxTokens = affordableTokens;
+          if (attempt < 3) onRetryState(attempt + 1, 3);
           continue;
         }
         if (isPromptTokenLimitError(error) && !compactPrompt) {
           compactPrompt = true;
+          if (attempt < 3) onRetryState(attempt + 1, 3);
           continue;
         }
         throw error;
@@ -1609,6 +1611,7 @@ async function runParallelResearch(
     if (!toolCallValidation.ok) {
       if (invalidModelOutputRetries < 2 && turn < maxTurns - 1) {
         invalidModelOutputRetries += 1;
+        onRetryState(invalidModelOutputRetries, 2);
         toolMessages.push({
           role: "assistant",
           content: "The previous tool-call response was rejected and was not executed.",
@@ -1630,6 +1633,7 @@ async function runParallelResearch(
       if (containsPseudoToolCode(assistantContent)) {
         if (invalidModelOutputRetries < 2 && turn < maxTurns - 1) {
           invalidModelOutputRetries += 1;
+          onRetryState(invalidModelOutputRetries, 2);
           toolMessages.push({
             role: "assistant",
             content: "The previous response was rejected and no tool was executed.",
@@ -2229,8 +2233,8 @@ async function runParallelResearch(
 }
 
 function getChatStreamErrorMessage(error: unknown) {
-  if (!process.env.NVIDIA_API_KEY) {
-    return "The primary Craden agent is unavailable because the server is missing NVIDIA_API_KEY.";
+  if (!isCloudflareAIConfigured()) {
+    return "The primary Craden agent is unavailable because CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN are not configured on the server.";
   }
   if (error instanceof PowerPointMcpError) {
     return "The PowerPoint presentation could not be read or processed. Check the PowerPoint MCP configuration and try again.";
@@ -2297,6 +2301,8 @@ function createResearchResponse(
           abortController.signal,
           historyId,
           persistGeneratedFiles,
+          (isDeciding) => send({ type: "decision", isDeciding }),
+          (attempt, maxRetries) => send({ type: "retry", attempt, maxRetries }),
           codeAgentAnomalyReport,
         );
         if (result.pendingAction) {
@@ -2603,11 +2609,11 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Add a question about the uploaded image." }, { status: 400 });
     }
     if (hasImage
-      ? !process.env.NVIDIA_API_KEY
-      : !hasNvidiaChatProvider()) {
+      ? !isCloudflareAIConfigured()
+      : !hasCloudflareChatProvider()) {
       return NextResponse.json(
         { error: hasImage
-          ? "NVIDIA image analysis is not configured on the server."
+          ? "Cloudflare image analysis is not configured on the server."
           : "Chat AI is not configured on the server." },
         { status: 503 },
       );
@@ -2699,7 +2705,7 @@ export async function POST(req: Request) {
         return NextResponse.json({ error: "The document image could not be prepared." }, { status: 400 });
       }
       try {
-        const imageDescription = await analyzeImageWithNvidia(
+        const imageDescription = await analyzeImageWithCloudflare(
           "Describe the visible image accurately for use in the requested document. Mention only details visible in the image and keep the description concise.",
           imageDataUrl,
           country,
@@ -2759,7 +2765,7 @@ export async function POST(req: Request) {
         const imageQuestion = recentContext
           ? `Conversation context:\n${recentContext}\n\nQuestion about the current image:\n${latestMessage.content}`
           : latestMessage.content;
-        reply = await analyzeImageWithNvidia(
+        reply = await analyzeImageWithCloudflare(
           imageQuestion,
           imageDataUrl,
           country,
@@ -2769,7 +2775,7 @@ export async function POST(req: Request) {
           thinkOutputTokenLimit,
         );
       } catch (error) {
-        console.error("NVIDIA image analysis error:", error);
+        console.error("Cloudflare image analysis error:", error);
         return NextResponse.json(
           { error: "Image analysis failed. Please try again." },
           { status: 502 },

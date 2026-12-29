@@ -1,7 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { NextResponse } from "next/server";
 import { getAuthenticatedUserId } from "@/lib/auth0-auth";
-import { getNvidiaAIConfig } from "@/lib/nvidia-ai";
 import { synthesizeWithOpenRouter } from "@/lib/openrouter-tts";
 import {
   getSharedVoicePrompt,
@@ -236,7 +235,6 @@ export async function POST(request: Request) {
     if (nvidiaApiKey) {
       try {
         const prompt = await getSharedVoicePromptForSpeech();
-        const config = getNvidiaAIConfig();
         const endpoint = process.env.NVIDIA_TTS_API_URL?.trim() || NVIDIA_TTS_DEFAULT_URL;
         const audioParts: Buffer[] = [];
         const segmentDurations: number[] = [];
@@ -246,7 +244,7 @@ export async function POST(request: Request) {
             chunk,
             prompt.audio,
             prompt.sampleRate,
-            config.apiKey,
+            nvidiaApiKey,
             endpoint,
           );
           audioParts.push(audioPart);

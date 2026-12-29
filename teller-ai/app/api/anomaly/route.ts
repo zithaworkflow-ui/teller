@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/auth0-auth";
-import { getNvidiaComposioDiscoveryModel } from "@/lib/nvidia-ai";
-import { callNvidiaModelCompletion } from "@/lib/nvidia-chat";
+import {
+  callCloudflareModelCompletion,
+  getCloudflareAIConfig,
+} from "@/lib/cloudflare-ai";
 import { saveAnomalyEvent } from "@/lib/postgres";
 
 export const runtime = "nodejs";
@@ -122,7 +124,7 @@ export async function POST(request: Request) {
   let modelError: string | null = null;
 
   try {
-    const result = await callNvidiaModelCompletion<CompletionResponse>({
+    const result = await callCloudflareModelCompletion<CompletionResponse>({
       max_tokens: 512,
       messages: [
         {
@@ -146,7 +148,7 @@ export async function POST(request: Request) {
       ],
       temperature: 0,
       stream: false,
-    }, getNvidiaComposioDiscoveryModel());
+    }, getCloudflareAIConfig().discoveryModel);
 
     const findings = parseModelFindings(result.choices?.[0]?.message?.content);
     if (!findings) {

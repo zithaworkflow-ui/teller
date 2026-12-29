@@ -1,4 +1,8 @@
 import sharp from "sharp";
+import {
+  getCloudflareAIConfig,
+  isCloudflareAIConfigured,
+} from "@/lib/cloudflare-ai";
 
 const FLUX_IMAGE_GENERATION_MODEL = "@cf/black-forest-labs/flux-2-klein-4b";
 
@@ -84,10 +88,7 @@ function getImageMediaType(bytes: Buffer, contentType: string) {
 }
 
 export function isCloudflareImageGenerationConfigured() {
-  return Boolean(
-    process.env.CLOUDFLARE_ACCOUNT_ID?.trim() &&
-    process.env.CLOUDFLARE_API_TOKEN?.trim(),
-  );
+  return isCloudflareAIConfigured();
 }
 
 export async function prepareImageForAnalysis(imageBytes: Buffer) {
@@ -105,11 +106,7 @@ export async function generateImageWithCloudflare(
   referenceImage?: { bytes: Buffer; mediaType: string },
   signal?: AbortSignal,
 ) {
-  const accountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim();
-  const apiToken = process.env.CLOUDFLARE_API_TOKEN?.trim();
-  if (!accountId || !apiToken) {
-    throw new Error("Image generation is not configured on the server.");
-  }
+  const { accountId, apiToken } = getCloudflareAIConfig();
 
   const { width, height } = getImageDimensions(resolution);
   const normalizedPrompt = normalizePrompt(prompt);

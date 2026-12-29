@@ -7,6 +7,7 @@ import {
 } from "@/lib/postgres";
 import { generateCodeProject } from "@/lib/code-generation-runner";
 import { getE2BApiKey } from "@/lib/e2b-sandbox";
+import { isCloudflareAIConfigured } from "@/lib/cloudflare-ai";
 
 const workerId = randomUUID();
 const POLL_INTERVAL_MS = 3_000;
@@ -83,8 +84,8 @@ async function runLoop() {
 
 export function startCodeGenerationWorker() {
   if (workerLoop) return;
-  if (!process.env.NVIDIA_API_KEY) {
-    throw new Error("NVIDIA_API_KEY is not configured for code generation.");
+  if (!isCloudflareAIConfigured()) {
+    throw new Error("CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN are required for code generation.");
   }
   getE2BApiKey();
   stopping = false;

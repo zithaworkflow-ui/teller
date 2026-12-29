@@ -60,6 +60,7 @@ import {
 } from "@/lib/document-intent";
 import { inferCodeIntentHeuristic } from "@/lib/code-intent-heuristic";
 import { formatTextForSpeech, splitTextForSpeech } from "@/lib/voice-format";
+import { extractAnswerChoices } from "@/lib/answer-choices";
 import {
   analyzeChatAnomalies,
   isChatAnomaly,
@@ -151,6 +152,7 @@ type Message = {
   imageReferenceDataUrl?: string;
   imageDescription?: string;
   codeAgentAnomalyId?: string;
+  generationStatus?: "completed" | "failed" | "cancelled";
   imageSearchResults?: SearchedImageResult[];
   file?: {
     name: string;
@@ -1038,6 +1040,8 @@ function isPendingAppAction(value: unknown): value is PendingAppAction {
 async function readResearchResponse(
   response: Response,
   onSites: (sites: string[]) => void,
+  onDecisionState: (isDeciding: boolean) => void,
+  onRetryState: (attempt: number, maxRetries: number) => void,
 ): Promise<ChatResponsePayload> {
   const reader = response.body?.getReader();
   if (!reader) throw new Error("The research response stream is unavailable.");
@@ -1060,6 +1064,16 @@ async function readResearchResponse(
     const event = parsed as Record<string, unknown>;
     if (event.type === "sites" && Array.isArray(event.sites)) {
       onSites(event.sites.filter((site): site is string => typeof site === "string"));
+    } else if (event.type === "decision" && typeof event.isDeciding === "boolean") {
+      onDecisionState(event.isDeciding);
+    } else if (
+      event.type === "retry" &&
+      Number.isInteger(event.attempt) &&
+      Number.isInteger(event.maxRetries) &&
+      Number(event.attempt) > 0 &&
+      Number(event.maxRetries) >= Number(event.attempt)
+    ) {
+      onRetryState(Number(event.attempt), Number(event.maxRetries));
     } else if (event.type === "complete") {
       if (typeof event.payload !== "object" || event.payload === null || Array.isArray(event.payload)) {
         throw new Error("The research response did not include a valid reply.");
@@ -1292,51 +1306,55 @@ function ProgressiveResponse({ content, children }: { content: string; children:
   );
 }
 
-function NeutronStarLoader() {
-  return (
-    <span className="neutron-star-loader" aria-hidden="true">
-      <svg className="neutron-star-loader__cube" viewBox="0 0 96 96">
-        <path d="M48 8 82 27.5v41L48 88 14 68.5v-41Z M48 8v41m34-21.5L48 49 14 27.5M48 49v39" />
-      </svg>
-      <span className="neutron-star-loader__orbit">
-        <span className="neutron-star-loader__star neutron-star-loader__star--blue" />
-        <span className="neutron-star-loader__star neutron-star-loader__star--violet" />
-      </span>
-    </span>
-  );
-}
-
-type CodeGenerationStatus = "queued" | "running";
+type CodeGenerationStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
+type RetryStatus = { attempt: number; maxRetries: number };
 
 function getCodeGenerationStatus(value: unknown): CodeGenerationStatus | null {
   if (typeof value !== "object" || value === null || Array.isArray(value) || !("status" in value)) {
     return null;
   }
-  return value.status === "queued" || value.status === "running" ? value.status : null;
+  return value.status === "queued" ||
+    value.status === "running" ||
+    value.status === "completed" ||
+    value.status === "failed" ||
+    value.status === "cancelled"
+    ? value.status
+    : null;
 }
 
 function AgentThinkingTasks({
-  currentTask,
+  isDeciding,
+  hasAnalysed,
   isCoding,
+  retryStatus,
   codeGenerationStatus,
 }: {
-  currentTask: number;
+  isDeciding: boolean;
+  hasAnalysed: boolean;
   isCoding: boolean;
+  retryStatus: RetryStatus | null;
   codeGenerationStatus?: CodeGenerationStatus;
 }) {
-  const tasks = isCoding
-    ? ["Analysing", "Planning", "Executing", "Analysed"]
-    : ["Analysing", "Analysed"];
-  const task = codeGenerationStatus === "queued"
-    ? "Queued for project build"
-    : codeGenerationStatus === "running"
-      ? "Building in E2B"
-      : tasks[Math.min(currentTask, tasks.length - 1)];
+  const codeGenerationTasks: Record<CodeGenerationStatus, string> = {
+    queued: "Project build queued",
+    running: "Generating project",
+    completed: "Project ready",
+    failed: "Project generation failed",
+    cancelled: "Project generation cancelled",
+  };
+  const task = retryStatus
+    ? `Errored - retrying (${retryStatus.attempt}/${retryStatus.maxRetries})`
+    : codeGenerationStatus
+      ? codeGenerationTasks[codeGenerationStatus]
+      : isDeciding
+        ? "Deciding"
+        : hasAnalysed
+          ? "Analysed"
+          : "Analysing";
   return (
     <span className="agent-thinking-tasks" aria-live="polite">
-      <span key={task} className="agent-thinking-task">
-        {task}
-      </span>
+      {isCoding && <span className="mr-1 font-mono" aria-hidden="true">$</span>}
+      {task}
     </span>
   );
 }
@@ -1486,9 +1504,9 @@ export default function ChatWindow() {
   const isGeneratingImage = activeHistoryId !== null && generatingImageHistoryIds.has(activeHistoryId);
   const [imageGenerationProgress, setImageGenerationProgress] = useState(0);
   const isThinking = loading && activeAgent === "teller" && !isGeneratingImage;
-  const isShowingThinkingTasks = loading && !isGeneratingImage;
-  const thinkingTaskCount = activeAgent === "code" ? 4 : 2;
-  const [thinkingTaskIndex, setThinkingTaskIndex] = useState(0);
+  const [isDeciding, setIsDeciding] = useState(false);
+  const [hasAnalysed, setHasAnalysed] = useState(false);
+  const [retryStatus, setRetryStatus] = useState<RetryStatus | null>(null);
   const [codeGenerationStatusByHistory, setCodeGenerationStatusByHistory] =
     useState<Record<string, CodeGenerationStatus>>({});
 
@@ -1505,16 +1523,6 @@ export default function ChatWindow() {
 
     return () => window.clearInterval(progressInterval);
   }, [isGeneratingImage]);
-
-  useEffect(() => {
-    if (!isShowingThinkingTasks) return;
-
-    const taskInterval = window.setInterval(() => {
-      setThinkingTaskIndex((current) => Math.min(current + 1, thinkingTaskCount - 1));
-    }, 1800);
-
-    return () => window.clearInterval(taskInterval);
-  }, [isShowingThinkingTasks, thinkingTaskCount]);
 
   const isRecordingRef = useRef(false);
   const isStartingRecordingRef = useRef(false);
@@ -3095,7 +3103,9 @@ export default function ChatWindow() {
     setMessages(updatedMessages);
     promptUndoStackRef.current = [];
     setInput("");
-    setThinkingTaskIndex(0);
+    setHasAnalysed(false);
+    setIsDeciding(false);
+    setRetryStatus(null);
     setCodeAgentAnomalyId(null);
     setSelectedPromptAction(null);
     setSelectedImageTemplatePrompt(null);
@@ -3223,22 +3233,41 @@ export default function ChatWindow() {
         },
         body: requestBody,
       });
-      let response = await sendRequest(token);
-      if (response.status === 401 && isAuthenticated) {
-        token = await getAccessTokenSilently({ cacheMode: "off" });
-        response = await sendRequest(token);
-      }
+      setHasAnalysed(false);
+      try {
+        let response = await sendRequest(token);
+        if (response.status === 401 && isAuthenticated) {
+          token = await getAccessTokenSilently({ cacheMode: "off" });
+          response = await sendRequest(token);
+        }
 
-      const data = response.headers.get("content-type")?.includes("text/event-stream")
-        ? await readResearchResponse(response, (sites) => {
-            setResearchSitesByHistory((previous) => ({
-              ...previous,
-              [requestHistoryId]: sites,
-            }));
-          })
-        : await response.json() as ChatResponsePayload;
-      if (!response.ok) throw new Error(data.error || "Craden could not complete that request.");
-      return data;
+        const data = response.headers.get("content-type")?.includes("text/event-stream")
+          ? await readResearchResponse(response, (sites) => {
+              setResearchSitesByHistory((previous) => ({
+                ...previous,
+                [requestHistoryId]: sites,
+              }));
+            }, (isDeciding) => {
+              if (activeHistoryIdRef.current !== requestHistoryId) return;
+              if (isDeciding) setRetryStatus(null);
+              setIsDeciding(isDeciding);
+              setHasAnalysed(!isDeciding);
+            }, (attempt, maxRetries) => {
+              if (activeHistoryIdRef.current !== requestHistoryId) return;
+              setIsDeciding(false);
+              setHasAnalysed(false);
+              setRetryStatus({ attempt, maxRetries });
+            })
+          : await response.json() as ChatResponsePayload;
+        if (!response.ok) throw new Error(data.error || "Craden could not complete that request.");
+        return data;
+      } finally {
+        if (activeHistoryIdRef.current === requestHistoryId) {
+          setIsDeciding(false);
+          setHasAnalysed(true);
+          setRetryStatus(null);
+        }
+      }
     };
     try {
       if (requestPromptAction === "code") {
@@ -3345,6 +3374,7 @@ export default function ChatWindow() {
           content: decodeURIComponent(response.headers.get("X-Project-Message") || "") ||
             "Your project is ready to download.",
           createdAt: Date.now(),
+          generationStatus: "completed",
           file: null,
           documentFiles: [{
             id: fileId,
@@ -3403,6 +3433,10 @@ export default function ChatWindow() {
         (!requestFile || hasImageUpload)) {
         const token = await getAccessTokenSilently();
         let classificationResponse: Response | null = null;
+        if (activeHistoryIdRef.current === requestHistoryId) {
+          setHasAnalysed(false);
+          setIsDeciding(true);
+        }
         try {
           classificationResponse = await fetch("/api/images/classify", {
             method: "POST",
@@ -3419,6 +3453,12 @@ export default function ChatWindow() {
         } catch (error) {
           if (!(error instanceof TypeError)) throw error;
           imageIntentClassificationFailed = true;
+        } finally {
+          if (activeHistoryIdRef.current === requestHistoryId) {
+            setIsDeciding(false);
+            setHasAnalysed(true);
+            setRetryStatus(null);
+          }
         }
 
         if (classificationResponse) {
@@ -3657,6 +3697,21 @@ export default function ChatWindow() {
                 : "The response took too long to finish. Please try again.",
               file: null,
               createdAt: Date.now(),
+              ...(requestPromptAction === "code" ? { generationStatus: "failed" as const } : {}),
+            },
+          ];
+          if (activeHistoryIdRef.current === requestHistoryId) setMessages(nextMessages);
+          updateHistoryMessages(requestHistoryId, nextMessages, { agent: requestAgent });
+        }
+        if (!requestTimedOut && requestPromptAction === "code") {
+          const nextMessages: Message[] = [
+            ...updatedMessages,
+            {
+              role: "assistant",
+              content: "Project generation was cancelled.",
+              file: null,
+              createdAt: Date.now(),
+              generationStatus: "cancelled",
             },
           ];
           if (activeHistoryIdRef.current === requestHistoryId) setMessages(nextMessages);
@@ -3680,12 +3735,17 @@ export default function ChatWindow() {
             : errorMessage,
           file: null,
           createdAt: Date.now(),
+          ...(requestPromptAction === "code" ? { generationStatus: "failed" as const } : {}),
         },
       ];
       if (activeHistoryIdRef.current === requestHistoryId) setMessages(nextMessages);
       updateHistoryMessages(requestHistoryId, nextMessages, { agent: requestAgent });
     } finally {
       window.clearTimeout(requestWatchdog);
+      if (activeHistoryIdRef.current === requestHistoryId) {
+        setIsDeciding(false);
+        setHasAnalysed(true);
+      }
       if (requestPromptAction === "code") {
         setCodeGenerationStatusByHistory((previous) => {
           if (!(requestHistoryId in previous)) return previous;
@@ -4829,8 +4889,14 @@ export default function ChatWindow() {
               )}
 
               {!isAuthenticated && !isAuthLoading ? (
-                <div className="rounded-xl border border-neutral-800 bg-neutral-900 px-5 py-10 text-center">
-                  <p className="text-neutral-300">Sign in to browse and connect app integrations.</p>
+                <div className="mx-auto flex max-w-lg flex-col items-center rounded-2xl border border-neutral-800 bg-neutral-900 px-6 py-10 text-center">
+                  <span className="mb-4 flex h-12 w-12 items-center justify-center rounded-xl border border-neutral-700 bg-neutral-800 text-white">
+                    <Wrench size={21} aria-hidden="true" />
+                  </span>
+                  <h2 className="text-base font-semibold text-white">Connect your tools</h2>
+                  <p className="mt-2 text-sm leading-6 text-neutral-300">
+                    Sign in to browse app integrations and connect the tools you want to use in chat.
+                  </p>
                   <button
                     type="button"
                     onClick={() => loginWithRedirect({ appState: { returnTo: "/chat" } })}
@@ -5317,7 +5383,19 @@ export default function ChatWindow() {
           } p-4 modern-scroll`}
         >
           <div className={`mx-auto flex min-w-0 max-w-3xl flex-col space-y-4 ${isThinking ? "pb-[70vh]" : ""}`}>
-            {messages.map((message, index) => (
+            {messages.map((message, index) => {
+              const parsedChoices = message.role === "assistant"
+                ? extractAnswerChoices(message.content)
+                : { reply: message.content, choices: [] };
+              const displayMessageContent = message.role === "assistant"
+                ? parsedChoices.reply
+                : getPromptActionMessageContent(message);
+              const messageChoices = message.choices?.length
+                ? message.choices
+                : parsedChoices.choices;
+              const isToolsLoginMessage = message.role === "assistant" &&
+                message.content.includes("Please sign in and connect the requested app from Tools");
+              return (
               shouldHideWelcomeGreeting && index === 0 ? null :
               <div
                 key={index}
@@ -5350,6 +5428,25 @@ export default function ChatWindow() {
                         <span className="truncate">{message.file.name}</span>
                       </span>
                     )}
+                  </div>
+                )}
+                {message.role === "assistant" && message.generationStatus && (
+                  <div
+                    className="mb-3 inline-flex items-center gap-2 rounded-lg border border-white/15 bg-neutral-900/80 px-3 py-2 text-xs font-medium text-white"
+                    role="status"
+                  >
+                    {message.generationStatus === "completed" ? (
+                      <Check size={14} aria-hidden="true" />
+                    ) : (
+                      <AlertTriangle size={14} aria-hidden="true" />
+                    )}
+                    <span className="font-mono">
+                      {message.generationStatus === "completed"
+                        ? "Project ready"
+                        : message.generationStatus === "cancelled"
+                          ? "Project generation cancelled"
+                          : "Project generation failed"}
+                    </span>
                   </div>
                 )}
                 {message.documentFiles?.map((file) => (
@@ -5533,41 +5630,64 @@ export default function ChatWindow() {
                       )}
                     </span>
                   )}
-                  <span className="min-w-0 flex-1">
-                  {message.role === "assistant" &&
-                  index === latestAssistantMessageIndex &&
-                  index > 0 ? (
-                    <ProgressiveResponse content={message.content}>
-                      <FormattedMessage
-                        content={message.content}
-                        onCopyCode={(code) => void copyText(code, index)}
-                        onCreateProjectZip={isPrimaryAgentSession
-                          ? (code) => void sendMessage("Create a downloadable project ZIP from this code.", undefined, code)
-                          : undefined}
-                        projectZipDisabled={loading || Boolean(pendingFile)}
-                      />
-                    </ProgressiveResponse>
+                  {isToolsLoginMessage ? (
+                    <div className="flex w-full max-w-xl items-center gap-3 rounded-xl border border-neutral-700 bg-neutral-900/80 p-4 text-left">
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-neutral-700 bg-neutral-800 text-white">
+                        <Wrench size={18} aria-hidden="true" />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-semibold text-white">Connect an app to continue</p>
+                        <p className="mt-1 text-xs leading-5 text-neutral-300">
+                          Sign in, then choose the app in Tools. No app data has been accessed yet.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => isAuthenticated
+                          ? openTools()
+                          : loginWithRedirect({ appState: { returnTo: "/chat" } })}
+                        className="shrink-0 rounded-lg bg-white px-3 py-2 text-xs font-semibold text-neutral-950 hover:bg-neutral-200"
+                      >
+                        {isAuthenticated ? "Open Tools" : "Log in"}
+                      </button>
+                    </div>
                   ) : (
-                    <FormattedMessage
-                      content={getPromptActionMessageContent(message)}
-                      showCodeCopy={message.role === "assistant"}
-                      onCopyCode={(code) => void copyText(code, index)}
-                      onCreateProjectZip={message.role === "assistant" && isPrimaryAgentSession
-                        ? (code) => void sendMessage("Create a downloadable project ZIP from this code.", undefined, code)
-                        : undefined}
-                      projectZipDisabled={loading || Boolean(pendingFile)}
-                    />
+                    <span className="min-w-0 flex-1">
+                      {message.role === "assistant" &&
+                      index === latestAssistantMessageIndex &&
+                      index > 0 ? (
+                        <ProgressiveResponse content={displayMessageContent}>
+                          <FormattedMessage
+                            content={displayMessageContent}
+                            onCopyCode={(code) => void copyText(code, index)}
+                            onCreateProjectZip={isPrimaryAgentSession
+                              ? (code) => void sendMessage("Create a downloadable project ZIP from this code.", undefined, code)
+                              : undefined}
+                            projectZipDisabled={loading || Boolean(pendingFile)}
+                          />
+                        </ProgressiveResponse>
+                      ) : (
+                        <FormattedMessage
+                          content={displayMessageContent}
+                          showCodeCopy={message.role === "assistant"}
+                          onCopyCode={(code) => void copyText(code, index)}
+                          onCreateProjectZip={message.role === "assistant" && isPrimaryAgentSession
+                            ? (code) => void sendMessage("Create a downloadable project ZIP from this code.", undefined, code)
+                            : undefined}
+                          projectZipDisabled={loading || Boolean(pendingFile)}
+                        />
+                      )}
+                    </span>
                   )}
-                  </span>
                 </div>
                 {message.role === "assistant" &&
                   activeAgent === "teller" &&
                   index === messages.length - 1 &&
-                  message.choices?.length ? (
+                  messageChoices.length ? (
                     <div className="mt-4" aria-label="Suggested answers">
                       <p className="mb-2 text-xs font-medium text-neutral-400">Choose a response</p>
                       <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                        {message.choices.map((choice) => (
+                        {messageChoices.map((choice) => (
                           <button
                             key={choice}
                             type="button"
@@ -5583,7 +5703,7 @@ export default function ChatWindow() {
                   ) : null}
                 {voiceReplyPlayback?.index === index &&
                   voiceReplyPlayback.historyId === activeHistoryId &&
-                  voiceReplyPlayback.content === getVoiceContent(message) && (
+                  voiceReplyPlayback.content === getVoiceContent({ ...message, content: displayMessageContent }) && (
                     <p className="mt-3 border-l-2 border-sky-400 pl-3 text-sm leading-6 text-sky-200" role="status" aria-live="polite">
                       <span className="mr-2 text-xs font-medium uppercase tracking-wide text-sky-400">Reading</span>
                       {voiceReplyPlayback.segment}
@@ -5593,10 +5713,13 @@ export default function ChatWindow() {
                 <div className="mt-2 flex flex-wrap items-center gap-1">
                   {message.role === "assistant" ? (
                     <>
-                      <button type="button" onClick={() => void copyText(message.content, index)} className="flex h-8 w-8 items-center justify-center rounded-lg text-neutral-400 hover:bg-white/10 hover:text-white" aria-label={copiedMessage === index ? "Copied" : "Copy message"} title={copiedMessage === index ? "Copied" : "Copy message"}>{copiedMessage === index ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}</button>
+                      <button type="button" onClick={() => void copyText(displayMessageContent, index)} className="flex h-8 w-8 items-center justify-center rounded-lg text-neutral-400 hover:bg-white/10 hover:text-white" aria-label={copiedMessage === index ? "Copied" : "Copy message"} title={copiedMessage === index ? "Copied" : "Copy message"}>{copiedMessage === index ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}</button>
                       <button
                         type="button"
-                        onClick={() => void generateVoiceReply(getVoiceContent(message), index)}
+                        onClick={() => void generateVoiceReply(
+                          getVoiceContent({ ...message, content: displayMessageContent }),
+                          index,
+                        )}
                         disabled={voiceReplyLoading === index}
                         className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-neutral-300 hover:bg-white/10 hover:text-white disabled:opacity-50"
                         aria-label={voiceReplyLoading === index ? "Generating voice" : "Listen to reply"}
@@ -5673,7 +5796,7 @@ export default function ChatWindow() {
                 )}
                 {voiceReplyError?.index === index &&
                   voiceReplyError.historyId === activeHistoryId &&
-                  voiceReplyError.content === getVoiceContent(message) && (
+                  voiceReplyError.content === getVoiceContent({ ...message, content: displayMessageContent }) && (
                   <p className="mt-2 text-xs text-rose-300" role="alert">{voiceReplyError.message}</p>
                 )}
                 {typeof message.createdAt === "number" &&
@@ -5691,18 +5814,25 @@ export default function ChatWindow() {
                   </time>
                 )}
               </div>
-            ))}
+              );
+            })}
 
             {loading && (
               <div
                 ref={isThinking ? thinkingStatusRef : null}
-                className="mr-auto flex min-h-24 w-full max-w-[85%] items-center justify-start gap-3 py-4 [overflow-wrap:anywhere]"
+                className="mr-auto flex min-h-0 w-full max-w-[85%] items-center justify-start gap-3 py-4 [overflow-wrap:anywhere]"
                 role="status"
                 aria-label={isGeneratingImage
                   ? `Estimated image generation progress: ${imageGenerationProgress}%`
-                  : researchSites.length > 0
-                    ? `Researching ${researchSites.length} websites; Craden is thinking`
-                    : "Craden is thinking"}
+                  : retryStatus
+                    ? `Errored; retrying attempt ${retryStatus.attempt} of ${retryStatus.maxRetries}`
+                    : researchSites.length > 0
+                    ? `Researching ${researchSites.length} websites`
+                    : isDeciding
+                      ? "Deciding"
+                      : hasAnalysed
+                        ? "Analysed"
+                        : "Analysing"}
               >
                 {activeAgent === "teller" && researchSites.length > 0 && (
                   <div
@@ -5741,10 +5871,11 @@ export default function ChatWindow() {
                   </div>
                 ) : (
                   <div className="flex items-center gap-3">
-                    <NeutronStarLoader />
                     <AgentThinkingTasks
-                      currentTask={thinkingTaskIndex}
+                      isDeciding={isDeciding}
+                      hasAnalysed={hasAnalysed}
                       isCoding={activeAgent === "code"}
+                      retryStatus={retryStatus}
                       codeGenerationStatus={
                         activeHistoryId
                           ? codeGenerationStatusByHistory[activeHistoryId]

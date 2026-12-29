@@ -138,101 +138,14 @@ body {
   }
 }
 
-.neutron-star-loader {
-  position: relative;
-  display: block;
-  width: 6rem;
-  height: 6rem;
-  flex: none;
-  perspective: 500px;
-}
-
-.neutron-star-loader__cube {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  fill: none;
-  stroke: #7dd3fc;
-  stroke-width: 1.5;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  opacity: 0.52;
-  filter: drop-shadow(0 0 5px rgb(56 189 248 / 45%));
-  animation: neutron-cube-turn 8s linear infinite;
-}
-
-.neutron-star-loader__orbit {
-  position: absolute;
-  inset: 25%;
-  transform: scaleY(0.55);
-  transform-style: preserve-3d;
-  animation: neutron-star-orbit 2.1s linear infinite;
-}
-
-.neutron-star-loader__star {
-  position: absolute;
-  top: 50%;
-  width: 0.9rem;
-  height: 0.9rem;
-  border-radius: 50%;
-  transform: translateY(-50%);
-  animation: neutron-star-pulse 850ms ease-in-out infinite alternate;
-}
-
-.neutron-star-loader__star--blue {
-  left: 0;
-  background: radial-gradient(circle at 35% 35%, #fff 0 9%, #bae6fd 20%, #38bdf8 56%, #0369a1 100%);
-  box-shadow: 0 0 8px 3px rgb(56 189 248 / 75%);
-}
-
-.neutron-star-loader__star--violet {
-  right: 0;
-  background: radial-gradient(circle at 35% 35%, #fff 0 9%, #e9d5ff 20%, #a78bfa 56%, #6d28d9 100%);
-  box-shadow: 0 0 8px 3px rgb(167 139 250 / 75%);
-  animation-delay: 180ms;
-}
-
-@keyframes neutron-cube-turn {
-  50% { transform: rotateZ(180deg) scale(0.94); }
-}
-
-@keyframes neutron-star-orbit {
-  to { transform: scaleY(0.55) rotate(360deg); }
-}
-
-@keyframes neutron-star-pulse {
-  to { filter: brightness(1.45); }
-}
-
 .agent-thinking-tasks {
   display: flex;
   min-height: 1.25rem;
-  min-width: 8.5rem;
   align-items: center;
-  overflow: hidden;
-  color: rgb(186 230 253);
+  color: #fff;
   font-size: 0.75rem;
   font-weight: 500;
   line-height: 1.25rem;
-}
-
-.agent-thinking-task {
-  display: inline-block;
-  animation: agent-thinking-task-enter 420ms cubic-bezier(0.2, 0.75, 0.25, 1) both;
-}
-
-@keyframes agent-thinking-task-enter {
-  from {
-    opacity: 0;
-    filter: blur(4px);
-    transform: translateY(0.45rem);
-  }
-  to {
-    opacity: 1;
-    filter: blur(0);
-    transform: translateY(0);
-  }
 }
 
 .voice-audio-bar {
@@ -269,10 +182,6 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .image-generation-screen__dot,
   .research-favicon,
-  .neutron-star-loader__cube,
-  .neutron-star-loader__orbit,
-  .neutron-star-loader__star,
-  .agent-thinking-task,
   .voice-audio-bar,
   .chat-assistant-enter {
     animation: none;

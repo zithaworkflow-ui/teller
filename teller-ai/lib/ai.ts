@@ -7,7 +7,7 @@ import {
   type ModelMessage,
   type ToolSet,
 } from "ai";
-import { getNvidiaChatConfig } from "@/lib/nvidia-ai";
+import { getCloudflareAIConfig } from "@/lib/cloudflare-ai";
 import { formatUserMemoryPrompt } from "@/lib/user-memory";
 
 export const CRADEN_SYSTEM_PROMPT = `
@@ -243,15 +243,14 @@ function createAgentTools(definitions: unknown[]): ToolSet {
   return tools;
 }
 
-function createNvidiaModel(modelOverride?: string) {
-  const config = getNvidiaChatConfig();
+function createCloudflareModel(modelOverride?: string) {
+  const config = getCloudflareAIConfig();
   const provider = createOpenAICompatible({
-    name: "nvidia",
-    apiKey: config.apiKey,
-    baseURL: config.apiBaseUrl.replace(/\/chat\/completions\/?$/i, ""),
-    fetch: (_input, init) => fetch(config.apiBaseUrl, init),
+    name: "cloudflare",
+    apiKey: config.apiToken,
+    baseURL: config.chatBaseUrl,
   });
-  return provider(modelOverride?.trim() || config.model);
+  return provider(modelOverride?.trim() || config.chatModel);
 }
 
 async function callCradenCompletion(
@@ -288,7 +287,7 @@ async function callCradenCompletion(
   ].filter(Boolean).join("\n\n");
   const agentTools = options?.tools ? createAgentTools(options.tools) : undefined;
   const agent = new ToolLoopAgent({
-    model: createNvidiaModel(options?.model),
+    model: createCloudflareModel(options?.model),
     instructions,
     ...(agentTools ? { tools: agentTools } : {}),
     ...(options?.toolChoice ? { toolChoice: options.toolChoice } : {}),

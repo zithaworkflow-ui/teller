@@ -1,4 +1,4 @@
-import { getNvidiaAIConfig } from "@/lib/nvidia-ai";
+import { getCloudflareAIConfig } from "@/lib/cloudflare-ai";
 import { formatUserMemoryPrompt } from "@/lib/user-memory";
 import { THINK_MODE_SYSTEM_PROMPT } from "@/lib/ai";
 
@@ -13,13 +13,13 @@ type ChatCompletionResponse = {
   };
 };
 
-type NvidiaImageContentPart =
+type CloudflareImageContentPart =
   | { type: "text"; text: string }
   | { type: "image_url"; image_url: { url: string } };
 
-type NvidiaImageMessage = {
+type CloudflareImageMessage = {
   role: "system" | "user";
-  content: string | NvidiaImageContentPart[];
+  content: string | CloudflareImageContentPart[];
 };
 
 function parseChatCompletionResponse(value: unknown): ChatCompletionResponse {
@@ -59,19 +59,23 @@ function parseChatCompletionResponse(value: unknown): ChatCompletionResponse {
   return { choices: Array.isArray(response.choices) ? choices : undefined, error };
 }
 
-async function requestNvidiaImageAnalysis(
-  messages: NvidiaImageMessage[],
+async function requestCloudflareImageAnalysis(
+  messages: CloudflareImageMessage[],
   maxTokens: number,
   signal?: AbortSignal,
 ) {
-  const { apiKey, apiBaseUrl, model } = getNvidiaAIConfig();
-  const response = await fetch(apiBaseUrl, {
+  const config = getCloudflareAIConfig();
+  const response = await fetch(`${config.chatBaseUrl}/chat/completions`, {
     method: "POST",
     headers: {
-      Authorization: `Bearer ${apiKey}`,
+      Authorization: `Bearer ${config.apiToken}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({ model, max_tokens: maxTokens, messages }),
+    body: JSON.stringify({
+      model: config.visionModel,
+      max_tokens: maxTokens,
+      messages,
+    }),
     signal: signal
       ? AbortSignal.any([signal, AbortSignal.timeout(120_000)])
       : AbortSignal.timeout(120_000),
@@ -81,12 +85,12 @@ async function requestNvidiaImageAnalysis(
   try {
     responseBody = await response.json();
   } catch {
-    throw new Error("NVIDIA returned an invalid image-analysis response.");
+    throw new Error("Cloudflare returned an invalid image-analysis response.");
   }
   const result = parseChatCompletionResponse(responseBody);
 
   if (!response.ok) {
-    throw new Error(result.error?.message || `NVIDIA image analysis failed (${response.status}).`);
+    throw new Error(result.error?.message || `Cloudflare image analysis failed (${response.status}).`);
   }
 
   const content = result.choices?.[0]?.message?.content;
@@ -96,13 +100,13 @@ async function requestNvidiaImageAnalysis(
       ? content.map((part) => part.text || "").join("").trim()
       : "";
   if (!answer) {
-    throw new Error("NVIDIA returned no image-analysis answer.");
+    throw new Error("Cloudflare returned no image-analysis answer.");
   }
 
   return answer;
 }
 
-export async function analyzeImageWithNvidia(
+export async function analyzeImageWithCloudflare(
   prompt: string,
   imageDataUrl: string,
   country?: string,
@@ -113,7 +117,7 @@ export async function analyzeImageWithNvidia(
 ) {
   const userMemoryPrompt = formatUserMemoryPrompt(userMemory);
 
-  return requestNvidiaImageAnalysis([
+  return requestCloudflareImageAnalysis([
     {
       role: "system",
       content: [
