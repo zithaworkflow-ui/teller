@@ -1,0 +1,90 @@
+import type { ZodSchema } from 'zod/v3';
+import type { Options } from './options';
+import { parseDef } from './parse-def';
+import type { JsonSchema7Type } from './parse-types';
+import { getRefs } from './refs';
+import { parseAnyDef } from './parsers/any';
+
+const zod3ToJsonSchema = (
+  schema: ZodSchema,
+  options?: Partial<Options> | string,
+): JsonSchema7Type & {
+  $schema?: string;
+  definitions?: {
+    [key: string]: JsonSchema7Type;
+  };
+} => {
+  const refs = getRefs(options);
+
+  let definitions: { [key: string]: JsonSchema7Type } | undefined;
+  if (typeof options === 'object' && options.definitions) {
+    definitions = {};
+    for (const [name, schema] of Object.entries(options.definitions)) {
+      definitions[name] =
+        parseDef(
+          schema._def,
+          {
+            ...refs,
+            currentPath: [...refs.basePath, refs.definitionPath, name],
+          },
+          true,
+        ) ?? parseAnyDef();
+    }
+  }
+
+  const name =
+    typeof options === 'string'
+      ? options
+      : options?.nameStrategy === 'title'
+        ? undefined
+        : options?.name;
+
+  const main: JsonSchema7Type =
+    parseDef(
+      schema._def,
+      name === undefined
+        ? refs
+        : {
+            ...refs,
+            currentPath: [...refs.basePath, refs.definitionPath, name],
+          },
+      false,
+    ) ?? parseAnyDef();
+
+  const title =
+    typeof options === 'object' &&
+    options.name !== undefined &&
+    options.nameStrategy === 'title'
+      ? options.name
+      : undefined;
+
+  if (title !== undefined) {
+    main.title = title;
+  }
+
+  const combined: ReturnType<typeof zod3ToJsonSchema> =
+    name === undefined
+      ? definitions
+        ? {
+            ...main,
+            [refs.definitionPath]: definitions,
+          }
+        : main
+      : {
+          $ref: [
+            ...(refs.$refStrategy === 'relative' ? [] : refs.basePath),
+            refs.definitionPath,
+            name,
+          ].join('/'),
+          [refs.definitionPath]: {
+            ...definitions,
+            [name]: main,
+          },
+        };
+
+  combined.$schema = 'http://json-schema.org/draft-07/schema#';
+
+  return combined;
+};
+
+export { zod3ToJsonSchema };
