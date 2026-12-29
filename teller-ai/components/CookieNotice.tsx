@@ -38,7 +38,7 @@ export default function CookieNotice() {
         <div className="max-w-xl">
           <p className="text-sm font-semibold tracking-wide text-sky-100">Your privacy matters</p>
           <p className="mt-1.5 text-sm leading-6 text-slate-300">
-            Cavix uses essential browser storage for sign-in and preferences. We don&apos;t use advertising
+            Craden uses essential browser storage for sign-in and preferences. We don&apos;t use advertising
             or analytics cookies. This notice is remembered in a first-party cookie.
           </p>
         </div>

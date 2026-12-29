@@ -2,7 +2,6 @@
 
 import Image from "next/image";
 import { useEffect, useState } from "react";
-import cavixEmblem from "../cavix.png";
 
 export default function GoogleLoginDialog({
   isOpen,
@@ -64,14 +63,9 @@ export default function GoogleLoginDialog({
       >
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-start gap-3">
-            <Image
-              src={cavixEmblem}
-              alt=""
-              className="h-10 w-10 shrink-0 rounded-full object-cover"
-            />
             <div>
               <h2 className="text-xl font-semibold" id="google-login-title">
-                Log in to Cavix
+                Log in to Craden
               </h2>
               <p className="mt-2 text-sm text-neutral-400">
                 {description}

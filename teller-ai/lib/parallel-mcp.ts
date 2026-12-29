@@ -108,7 +108,7 @@ export async function initializeParallelMcp(signal?: AbortSignal): Promise<Paral
     params: {
       protocolVersion: MCP_PROTOCOL_VERSION,
       capabilities: {},
-      clientInfo: { name: "Cavix", version: "1.0.0" },
+      clientInfo: { name: "Craden", version: "1.0.0" },
     },
   }, signal);
   if (!result) throw new ParallelMcpError("Parallel MCP did not complete initialization.");
@@ -175,7 +175,7 @@ export async function callParallelTool(
   signal?: AbortSignal,
 ) {
   if (!ENABLED_PARALLEL_TOOLS.has(toolName)) {
-    throw new ParallelMcpError("That Parallel MCP tool is not enabled in Cavix.");
+    throw new ParallelMcpError("That Parallel MCP tool is not enabled in Craden.");
   }
   const result = await postMcpMessage(session, {
     jsonrpc: "2.0",

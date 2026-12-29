@@ -92,9 +92,9 @@ async function withExcelMcpClient<T>(
   operation: (client: Client, workspace: string) => Promise<T>,
   signal?: AbortSignal,
 ) {
-  const workspace = await mkdtemp(join(tmpdir(), "cavix-excel-"));
+  const workspace = await mkdtemp(join(tmpdir(), "craden-excel-"));
   const transport = createTransport(workspace);
-  const client = new Client({ name: "cavix", version: "0.1.0" });
+  const client = new Client({ name: "craden", version: "0.1.0" });
   let connected = false;
   try {
     await client.connect(transport, { signal, timeout: 30_000 });

@@ -65,9 +65,9 @@ async function withPowerPointMcpClient<T>(
   operation: (client: Client, workspace: string) => Promise<T>,
   signal?: AbortSignal,
 ) {
-  const workspace = await mkdtemp(join(tmpdir(), "cavix-powerpoint-"));
+  const workspace = await mkdtemp(join(tmpdir(), "craden-powerpoint-"));
   const transport = createTransport(workspace);
-  const client = new Client({ name: "cavix", version: "0.1.0" });
+  const client = new Client({ name: "craden", version: "0.1.0" });
   let connected = false;
   try {
     await client.connect(transport, { signal, timeout: 30_000 });
@@ -260,7 +260,7 @@ export async function createPowerPointPresentation(
   if (!title) throw new PowerPointMcpError("A presentation title is required.");
 
   return withPowerPointMcpClient(async (client, workspace) => {
-    const presentationId = `cavix-${randomUUID()}`;
+    const presentationId = `craden-${randomUUID()}`;
     await callPowerPointTool(
       client,
       "create_presentation",

@@ -1,7 +1,6 @@
 import Image from "next/image";
 import Link from "next/link";
 import { ArrowUpRight } from "lucide-react";
-import cavixEmblem from "../cavix.png";
 
 const capabilities = ["Research", "Writing", "Ideas", "Code"];
 
@@ -16,14 +15,8 @@ export default function HomePage() {
 
       <div className="mx-auto flex min-h-dvh max-w-7xl flex-col px-5 sm:px-8">
         <header className="flex items-center justify-between border-b border-white/[0.09] py-5">
-          <Link href="/" aria-label="Cavix home" className="flex items-center gap-3">
-            <Image
-              src={cavixEmblem}
-              alt=""
-              priority
-              className="h-10 w-10 rounded-full object-cover drop-shadow-[0_0_16px_rgba(59,130,246,0.3)]"
-            />
-            <span className="text-sm font-semibold tracking-[0.18em]">Cavix</span>
+          <Link href="/" aria-label="Craden home" className="flex items-center gap-3">
+            <span className="text-sm font-semibold tracking-[0.18em]">Craden</span>
           </Link>
 
           <nav aria-label="Main navigation" className="flex items-center gap-3 sm:gap-6">
@@ -77,14 +70,15 @@ export default function HomePage() {
             />
             <div className="relative overflow-hidden rounded-[1.75rem] border border-blue-100/15 bg-[#080808]/90 p-2 shadow-[0_32px_100px_rgba(0,0,0,0.55)] backdrop-blur-xl sm:rounded-[2rem] sm:p-3">
               <div className="relative overflow-hidden rounded-[1.25rem] bg-black sm:rounded-[1.5rem]">
-                <Image
-                  src={cavixEmblem}
-                  alt="A futuristic metallic Cavix emblem"
-                  width={1536}
-                  height={1024}
-                  priority
-                  className="aspect-[3/2] w-full object-contain"
-                />
+                <div
+                  role="img"
+                  aria-label="Craden"
+                  className="flex aspect-[3/2] w-full items-center justify-center"
+                >
+                  <span aria-hidden="true" className="bg-gradient-to-br from-white to-neutral-400 bg-clip-text text-6xl font-bold tracking-tight text-transparent sm:text-8xl lg:text-9xl">
+                    Craden
+                  </span>
+                </div>
                 <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
                 <div className="absolute bottom-5 left-5 right-5 flex items-end justify-between gap-4 text-left sm:bottom-7 sm:left-7 sm:right-7">
                   <div>
@@ -108,7 +102,7 @@ export default function HomePage() {
             />
           </div>
 
-          <ul aria-label="Cavix capabilities" className="mt-8 flex flex-wrap justify-center gap-2 pb-14">
+          <ul aria-label="Craden capabilities" className="mt-8 flex flex-wrap justify-center gap-2 pb-14">
             {capabilities.map((capability) => (
               <li
                 key={capability}

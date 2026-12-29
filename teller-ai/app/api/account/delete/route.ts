@@ -12,7 +12,7 @@ export async function POST(request: Request) {
   const accountNameFromIdentity =
     [identity.given_name, identity.family_name].filter(Boolean).join(" ") ||
     identity.name ||
-    "Cavix User";
+    "Craden User";
 
   let body: unknown;
   try {
@@ -39,7 +39,7 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         deleted: true,
-        message: "Your Cavix data was deleted. Your sign-in account remains active.",
+        message: "Your Craden data was deleted. Your sign-in account remains active.",
       },
       { headers: { "Cache-Control": "no-store" } },
     );
@@ -47,7 +47,7 @@ export async function POST(request: Request) {
     console.error("Account deletion failed:", error);
     return NextResponse.json(
       {
-        error: "Could not delete your Cavix data. Please try again.",
+        error: "Could not delete your Craden data. Please try again.",
       },
       { status: 500 },
     );

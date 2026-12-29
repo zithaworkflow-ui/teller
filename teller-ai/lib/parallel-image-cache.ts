@@ -112,7 +112,7 @@ function requestImage(url: URL, address: PublicAddress, signal?: AbortSignal) {
       headers: {
         Accept: [...IMAGE_CONTENT_TYPES].join(","),
         Host: url.host,
-        "User-Agent": "Cavix/1.0 image cache",
+        "User-Agent": "Craden/1.0 image cache",
       },
     }, resolve);
     request.setTimeout(REQUEST_TIMEOUT_MS, () => {

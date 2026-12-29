@@ -1,13 +1,13 @@
 import { NextResponse } from "next/server";
 import {
-  callCavix,
-  callCavixWithTools,
-  formatCavixReply,
+  callCraden,
+  callCradenWithTools,
+  formatCradenReply,
   getAffordableOutputTokens,
   getConfiguredMaxThinkOutputTokens,
   isPromptTokenLimitError,
-  type CavixMessage,
-  type CavixToolCall,
+  type CradenMessage,
+  type CradenToolCall,
 } from "@/lib/ai";
 import { hasNvidiaChatProvider } from "@/lib/nvidia-chat";
 import { getNvidiaComposioDiscoveryModel } from "@/lib/nvidia-ai";
@@ -448,7 +448,7 @@ async function retryModelGeneration<T>(
 type ValidatedToolCallBatch =
   | {
       ok: true;
-      calls: CavixToolCall[];
+      calls: CradenToolCall[];
       argumentsById: Map<string, Record<string, unknown>>;
     }
   | { ok: false; reason: string };
@@ -479,7 +479,7 @@ function validateModelToolCalls(
     requiredByToolName.set(tool.function.name, required);
   }
   const availableNames = new Set(requiredByToolName.keys());
-  const calls: CavixToolCall[] = [];
+  const calls: CradenToolCall[] = [];
   const argumentsById = new Map<string, Record<string, unknown>>();
   const callIds = new Set<string>();
 
@@ -976,7 +976,7 @@ async function runParallelResearch(
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
         const recoveredReply = await retryModelGeneration(
-          () => callCavix(
+          () => callCraden(
             recoveryMessages.map((message) => ({
               ...message,
               role: message.role,
@@ -1056,7 +1056,7 @@ async function runParallelResearch(
     !needsComposioTools
   ) {
     const response = await retryModelGeneration(
-      () => callCavix(
+      () => callCraden(
         messages.map((message) => ({
           role: message.role,
           content: typeof message.content === "string" ? message.content : "",
@@ -1370,13 +1370,13 @@ async function runParallelResearch(
       turn === 0 &&
       composioDiscoveryTools.length > 0;
     const availableTools = isComposioDiscoveryTurn ? composioDiscoveryTools : tools;
-    let assistant: CavixMessage | null = null;
+    let assistant: CradenMessage | null = null;
     let maxTokens: number | undefined = thinkMode ? thinkOutputTokenLimit : undefined;
     let compactPrompt = false;
     for (let attempt = 0; attempt < 4; attempt += 1) {
       try {
         assistant = await retryModelGeneration(
-          () => callCavixWithTools(toolMessages, availableTools, {
+          () => callCradenWithTools(toolMessages, availableTools, {
           country,
           userName,
           userMemory,
@@ -1394,7 +1394,7 @@ async function runParallelResearch(
             ...(agentMode === "code"
               ? [
                   [
-                    "You are Cavix Code Fixer, a GitHub coding agent. Work only in the configured repository and never switch repositories.",
+                    "You are Craden Code Fixer, a GitHub coding agent. Work only in the configured repository and never switch repositories.",
                     `The only allowed repository is ${CODE_AGENT_GITHUB_REPOSITORY.owner}/${CODE_AGENT_GITHUB_REPOSITORY.name}; its base branch is ${CODE_AGENT_GITHUB_REPOSITORY.baseBranch}.`,
                     ...(codeAgentAnomalyReport
                       ? [
@@ -1414,11 +1414,11 @@ async function runParallelResearch(
                 ]
               : agentMode === "maps"
               ? [
-                  "You are CyberMaps, the location and directions specialist. If asked your name or identity, say you are CyberMaps, not Cavix. For greetings, introduce yourself briefly and ask what place or route the user wants to explore. Use Google Maps actions discovered through Composio for map lookups and routes. All connected apps installed by this user are available in every agent; use another app only when the user explicitly requests it. Search for the exact action needed, use its returned schema, and verify results. If the user is signed out and asks for a connected-app task, politely ask them to log in; do not display a login card.",
+                  "You are CyberMaps, the location and directions specialist. If asked your name or identity, say you are CyberMaps, not Craden. For greetings, introduce yourself briefly and ask what place or route the user wants to explore. Use Google Maps actions discovered through Composio for map lookups and routes. All connected apps installed by this user are available in every agent; use another app only when the user explicitly requests it. Search for the exact action needed, use its returned schema, and verify results. If the user is signed out and asks for a connected-app task, politely ask them to log in; do not display a login card.",
                 ]
               : agentMode === "monday"
                 ? [
-                    "You are the monday.com workspace specialist. If asked your name or identity, say you are the monday.com agent, not Cavix. For greetings, introduce yourself briefly and ask what the user wants to find or manage in monday.com. Use monday.com actions discovered through Composio for workspace tasks. All connected apps installed by this user are available in every agent; use another app only when the user explicitly requests it. Search for the exact action needed, use its returned schema, and verify results. If the user is signed out and asks for a connected-app task, politely ask them to log in; do not display a login card.",
+                    "You are the monday.com workspace specialist. If asked your name or identity, say you are the monday.com agent, not Craden. For greetings, introduce yourself briefly and ask what the user wants to find or manage in monday.com. Use monday.com actions discovered through Composio for workspace tasks. All connected apps installed by this user are available in every agent; use another app only when the user explicitly requests it. Search for the exact action needed, use its returned schema, and verify results. If the user is signed out and asks for a connected-app task, politely ask them to log in; do not display a login card.",
                   ]
                 : []),
             ...(isComposioDiscoveryTurn
@@ -1602,7 +1602,7 @@ async function runParallelResearch(
     }
     signal.throwIfAborted();
     if (!assistant) {
-      throw new Error("Cavix could not fit this request within the available credits.");
+      throw new Error("Craden could not fit this request within the available credits.");
     }
 
     const toolCallValidation = validateModelToolCalls(assistant.tool_calls, availableTools);
@@ -1645,12 +1645,12 @@ async function runParallelResearch(
         break;
       }
       if (isComposioDiscoveryTurn) continue;
-      reply = formatCavixReply(assistant);
+      reply = formatCradenReply(assistant);
       completed = true;
       break;
     }
     if (toolCallCount + toolCalls.length > MAX_TOOL_CALLS_PER_REQUEST) {
-      throw new Error("Cavix reached the maximum number of tool calls for one request.");
+      throw new Error("Craden reached the maximum number of tool calls for one request.");
     }
 
     toolMessages.push({
@@ -1662,7 +1662,7 @@ async function runParallelResearch(
       signal.throwIfAborted();
       const parsedArguments = toolCallValidation.argumentsById.get(toolCall.id);
       if (!parsedArguments) {
-        throw new Error("Cavix returned tool arguments that were not validated.");
+        throw new Error("Craden returned tool arguments that were not validated.");
       }
       if (
         toolCall.function.name === "EXCEL_CREATE_WORKBOOK" ||
@@ -2018,7 +2018,7 @@ async function runParallelResearch(
               !/^[A-Z0-9_]+$/.test(item.tool_slug) ||
               !isRecord(item.arguments)
             ) {
-              throw new Error("Cavix returned an invalid Composio action batch.");
+              throw new Error("Craden returned an invalid Composio action batch.");
             }
             if (!discoveredComposioTools.has(item.tool_slug)) {
               throw new Error("Composio actions must use tools returned by search.");
@@ -2140,7 +2140,7 @@ async function runParallelResearch(
       }
 
       const toolName = mapOpenAIToolNameToParallelTool(toolCall.function.name);
-      if (!toolName) throw new Error("Cavix requested an unsupported Parallel action.");
+      if (!toolName) throw new Error("Craden requested an unsupported Parallel action.");
       const toolArguments = { ...parsedArguments };
       if (toolName === "image_search" && !process.env.PARALLEL_API_KEY) {
         toolArguments.mode = "fast";
@@ -2205,10 +2205,10 @@ async function runParallelResearch(
     }
   }
   if (!completed) {
-    throw new Error("Cavix reached the maximum number of tool steps for one request.");
+    throw new Error("Craden reached the maximum number of tool steps for one request.");
   }
   if (reply === null) {
-    throw new Error("Cavix could not fit this request within the available credits.");
+    throw new Error("Craden could not fit this request within the available credits.");
   }
   const recovered = await recoverErrorResponse(reply, toolMessages);
   const translatedReply = translateComposioToolCommands(recovered.reply, new Set([
@@ -2230,7 +2230,7 @@ async function runParallelResearch(
 
 function getChatStreamErrorMessage(error: unknown) {
   if (!process.env.NVIDIA_API_KEY) {
-    return "The primary Cavix agent is unavailable because the server is missing NVIDIA_API_KEY.";
+    return "The primary Craden agent is unavailable because the server is missing NVIDIA_API_KEY.";
   }
   if (error instanceof PowerPointMcpError) {
     return "The PowerPoint presentation could not be read or processed. Check the PowerPoint MCP configuration and try again.";
@@ -2251,7 +2251,7 @@ function getChatStreamErrorMessage(error: unknown) {
   }
   if (getAffordableOutputTokens(error) !== null ||
     (error instanceof Error && /"code"\s*:\s*402/.test(error.message))) {
-    return "Cavix could not complete the request. Please try again shortly.";
+    return "Craden could not complete the request. Please try again shortly.";
   }
   return "Something went wrong.";
 }
@@ -2659,7 +2659,7 @@ export async function POST(req: Request) {
       let maxTokens: number | undefined = thinkMode ? thinkOutputTokenLimit : undefined;
       for (let attempt = 0; attempt < 4; attempt += 1) {
         try {
-          reply = await callCavix(clarificationMessages, {
+          reply = await callCraden(clarificationMessages, {
             country,
             userName,
             userMemory,
@@ -2820,7 +2820,7 @@ export async function POST(req: Request) {
       );
     }
     if (reply === null) {
-      throw lastCreditError || new Error("Cavix could not fit this request within the available credits.");
+      throw lastCreditError || new Error("Craden could not fit this request within the available credits.");
     }
 
     const { reply: answer, choices } = isMapsAgent
@@ -2860,7 +2860,7 @@ export async function POST(req: Request) {
 
     if (getAffordableOutputTokens(error) !== null || (error instanceof Error && /"code"\s*:\s*402/.test(error.message))) {
       return NextResponse.json(
-        { error: "Cavix could not complete the request. Please try again shortly." },
+        { error: "Craden could not complete the request. Please try again shortly." },
         { status: 503 },
       );
     }

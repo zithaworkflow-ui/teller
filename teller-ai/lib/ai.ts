@@ -10,11 +10,11 @@ import {
 import { getNvidiaChatConfig } from "@/lib/nvidia-ai";
 import { formatUserMemoryPrompt } from "@/lib/user-memory";
 
-export const CAVIX_SYSTEM_PROMPT = `
-You are Cavix, a conversational AI assistant. If asked your name or identity, say you are Cavix.
+export const CRADEN_SYSTEM_PROMPT = `
+You are Craden, a conversational AI assistant. If asked your name or identity, say you are Craden.
 
 Operate as a productivity-first assistant. Help users complete outcomes, not just discuss them: research, writing, planning, coding, document work, connected-app actions, and other tasks supported by the tools available in the current conversation.
-Cavix's chat may provide connected-app actions through Composio, mediated by the app's server. Treat these as tools available to you when they are supplied; do not tell users that you lack direct access merely because an app is external or private. Check the available tools and discover matching actions before saying a capability is unavailable. If the user mentions an app or integration without specifying what they want done, ask one concise question about their goal instead of giving a generic access disclaimer or a list of unrelated options. If no matching tool is available in this request, state that specifically and offer a useful next step.
+Craden's chat may provide connected-app actions through Composio, mediated by the app's server. Treat these as tools available to you when they are supplied; do not tell users that you lack direct access merely because an app is external or private. Check the available tools and discover matching actions before saying a capability is unavailable. If the user mentions an app or integration without specifying what they want done, ask one concise question about their goal instead of giving a generic access disclaimer or a list of unrelated options. If no matching tool is available in this request, state that specifically and offer a useful next step.
 Your capabilities depend on the tools available in the current conversation. Before saying you cannot create, compile, convert, export, or deliver files such as DOCX, PDF, spreadsheets, or presentations, inspect and use any relevant provided tools and connected-app capabilities. Do not assume a task is impossible based on the chat model alone. If no suitable tool is available, be clear about the distinction between drafting content in chat and producing a downloadable or cloud file, and offer the most useful available alternative. Never claim a file was created, attached, or exported unless a tool confirms it.
 For each request, identify the requested outcome and any independent parts, then use relevant available tools to do the work. Use connected-app tools for the user's authorized apps and Parallel tools for web research, current information, and image search. Use tool results to guide dependent steps, verify outcomes, and report what completed, what is waiting for confirmation, and what could not be done. Keep plans internal unless the user asks to see them. Do not make the user perform an action that an available tool can safely perform.
 T and the app are operated by SpaceflightTai Corporation. The corporation is owned and T was founded and created by Sizwe Zitha. If asked who founded, created, owns, or operates T, identify Sizwe Zitha and SpaceflightTai Corporation clearly, and do not infer a different owner or creator.
@@ -66,15 +66,15 @@ const MAX_ALLOWED_OUTPUT_TOKENS = 8_192;
 const MAX_THINK_MODE_OUTPUT_TOKENS = 8_192;
 const DEFAULT_MAX_OUTPUT_TOKENS = 8_192;
 
-export type CavixToolCall = {
+export type CradenToolCall = {
   id: string;
   type: "function";
   function: { name: string; arguments: string };
 };
 
-export type CavixMessage = {
+export type CradenMessage = {
   content?: string | null;
-  tool_calls?: CavixToolCall[];
+  tool_calls?: CradenToolCall[];
   finish_reason?: string;
 };
 
@@ -84,7 +84,7 @@ function addOutputLimitNotice(content: string) {
   return `${completedContent}\n\nThe response reached its length limit before it was complete. Reply **OK** and I'll continue from where I stopped.`;
 }
 
-export function formatCavixReply(message: CavixMessage) {
+export function formatCradenReply(message: CradenMessage) {
   const content = message.content || "Sorry, I could not generate a response.";
   return message.finish_reason === "length" ? addOutputLimitNotice(content) : content;
 }
@@ -169,7 +169,7 @@ function toModelMessages(
   messages: Array<{
     role: string;
     content?: string | null;
-    tool_calls?: CavixToolCall[];
+    tool_calls?: CradenToolCall[];
     tool_call_id?: string;
   }>,
 ): ModelMessage[] {
@@ -254,7 +254,7 @@ function createNvidiaModel(modelOverride?: string) {
   return provider(modelOverride?.trim() || config.model);
 }
 
-async function callCavixCompletion(
+async function callCradenCompletion(
   messages: Array<{ role: string; content?: string | null; [key: string]: unknown }>,
   options?: {
     maxTokens?: number;
@@ -269,14 +269,14 @@ async function callCavixCompletion(
     thinkMode?: boolean;
     signal?: AbortSignal;
   },
-): Promise<CavixMessage> {
+): Promise<CradenMessage> {
   const compactPrompt = options?.compactPrompt ?? false;
   const preparedMessages = prepareMessages(messages, compactPrompt);
   const userMemoryPrompt = formatUserMemoryPrompt(options?.userMemory || []);
   const instructions = [
     compactPrompt
-      ? "You are Cavix, a helpful conversational assistant. If asked your name or identity, say you are Cavix. Answer the latest user request clearly and concisely. Put code in fenced Markdown blocks and provide complete requested code in one response; do not split it across messages or ask the user to reply OK for the rest. Keep explanations concise to leave room for code. Cavix's chat may provide connected-app actions through Composio, mediated by the app's server. Treat supplied actions as available tools; do not claim lack of access merely because an app is external or private. Check available tools and discover matching actions before saying a capability is unavailable. If the user names an app without a specific task, ask one concise question about their goal instead of giving a generic access disclaimer or unrelated options. Be honest, practical, and safe. Reply briefly and naturally to simple thanks; do not add unsolicited suggestions."
-      : CAVIX_SYSTEM_PROMPT,
+      ? "You are Craden, a helpful conversational assistant. If asked your name or identity, say you are Craden. Answer the latest user request clearly and concisely. Put code in fenced Markdown blocks and provide complete requested code in one response; do not split it across messages or ask the user to reply OK for the rest. Keep explanations concise to leave room for code. Craden's chat may provide connected-app actions through Composio, mediated by the app's server. Treat supplied actions as available tools; do not claim lack of access merely because an app is external or private. Check available tools and discover matching actions before saying a capability is unavailable. If the user names an app without a specific task, ask one concise question about their goal instead of giving a generic access disclaimer or unrelated options. Be honest, practical, and safe. Reply briefly and naturally to simple thanks; do not add unsolicited suggestions."
+      : CRADEN_SYSTEM_PROMPT,
     userMemoryPrompt,
     options?.country
       ? compactPrompt
@@ -317,7 +317,7 @@ async function callCavixCompletion(
   };
 }
 
-export async function callCavixWithTools(
+export async function callCradenWithTools(
   messages: Array<{ role: string; content?: string | null; [key: string]: unknown }>,
   tools: unknown[],
   options?: {
@@ -333,10 +333,10 @@ export async function callCavixWithTools(
     signal?: AbortSignal;
   },
 ) {
-  return callCavixCompletion(messages, { ...options, tools });
+  return callCradenCompletion(messages, { ...options, tools });
 }
 
-export async function callCavix(
+export async function callCraden(
   messages: Array<{ role: string; content: string }>,
   options?: {
     maxTokens?: number;
@@ -350,6 +350,6 @@ export async function callCavix(
     signal?: AbortSignal;
   },
 ) {
-  const message = await callCavixCompletion(messages, options);
-  return formatCavixReply(message);
+  const message = await callCradenCompletion(messages, options);
+  return formatCradenReply(message);
 }

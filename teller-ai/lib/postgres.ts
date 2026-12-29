@@ -66,30 +66,30 @@ export type UserCodeGenerationJob = {
 };
 
 const globalForPostgres = globalThis as typeof globalThis & {
-  cavixPostgresPool?: Pool;
-  cavixPostgresSchema?: Promise<void>;
-  cavixCyberAgentPostgresPool?: Pool;
-  cavixCyberAgentPostgresSchema?: Promise<void>;
+  cradenPostgresPool?: Pool;
+  cradenPostgresSchema?: Promise<void>;
+  cradenCyberAgentPostgresPool?: Pool;
+  cradenCyberAgentPostgresSchema?: Promise<void>;
 };
 
 function getPool() {
-  if (!globalForPostgres.cavixPostgresPool) {
+  if (!globalForPostgres.cradenPostgresPool) {
     const connectionString = process.env.DATABASE_URL;
     if (!connectionString) throw new Error("DATABASE_URL is not configured.");
-    globalForPostgres.cavixPostgresPool = new Pool({ connectionString, max: 5 });
+    globalForPostgres.cradenPostgresPool = new Pool({ connectionString, max: 5 });
   }
-  return globalForPostgres.cavixPostgresPool;
+  return globalForPostgres.cradenPostgresPool;
 }
 
 function getCyberAgentPool() {
-  if (!globalForPostgres.cavixCyberAgentPostgresPool) {
+  if (!globalForPostgres.cradenCyberAgentPostgresPool) {
     const connectionString = process.env.CYBERMAIL_DATABASE_URL || process.env.DATABASE_URL;
     if (!connectionString) {
       throw new Error("CYBERMAIL_DATABASE_URL or DATABASE_URL must be configured.");
     }
-    globalForPostgres.cavixCyberAgentPostgresPool = new Pool({ connectionString, max: 5 });
+    globalForPostgres.cradenCyberAgentPostgresPool = new Pool({ connectionString, max: 5 });
   }
-  return globalForPostgres.cavixCyberAgentPostgresPool;
+  return globalForPostgres.cradenCyberAgentPostgresPool;
 }
 
 async function deleteUserRows(pool: Pool, userId: string, statements: string[]) {
@@ -109,8 +109,8 @@ async function deleteUserRows(pool: Pool, userId: string, statements: string[]) 
 }
 
 async function ensureSchema() {
-  if (!globalForPostgres.cavixPostgresSchema) {
-    globalForPostgres.cavixPostgresSchema = getPool().query(`
+  if (!globalForPostgres.cradenPostgresSchema) {
+    globalForPostgres.cradenPostgresSchema = getPool().query(`
       CREATE TABLE IF NOT EXISTS teller_user_chat_data (
         user_id TEXT PRIMARY KEY,
         usage_month TEXT NOT NULL,
@@ -293,16 +293,16 @@ async function ensureSchema() {
         ON teller_anomaly_events (status, last_seen_at DESC)
       `);
     }).catch((error: unknown) => {
-      globalForPostgres.cavixPostgresSchema = undefined;
+      globalForPostgres.cradenPostgresSchema = undefined;
       throw error;
     });
   }
-  await globalForPostgres.cavixPostgresSchema;
+  await globalForPostgres.cradenPostgresSchema;
 }
 
 async function ensureCyberAgentSchema() {
-  if (!globalForPostgres.cavixCyberAgentPostgresSchema) {
-    globalForPostgres.cavixCyberAgentPostgresSchema = getCyberAgentPool().query(`
+  if (!globalForPostgres.cradenCyberAgentPostgresSchema) {
+    globalForPostgres.cradenCyberAgentPostgresSchema = getCyberAgentPool().query(`
       CREATE TABLE IF NOT EXISTS teller_google_connections (
         user_id TEXT PRIMARY KEY,
         email TEXT NOT NULL,
@@ -331,11 +331,11 @@ async function ensureCyberAgentSchema() {
         )
       `);
     }).catch((error: unknown) => {
-      globalForPostgres.cavixCyberAgentPostgresSchema = undefined;
+      globalForPostgres.cradenCyberAgentPostgresSchema = undefined;
       throw error;
     });
   }
-  await globalForPostgres.cavixCyberAgentPostgresSchema;
+  await globalForPostgres.cradenCyberAgentPostgresSchema;
 }
 
 export async function saveGoogleOAuthState(

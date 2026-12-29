@@ -16,18 +16,18 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Cavix",
-  applicationName: "Cavix",
-  description: "Cavix — conversational assistant for research, writing, and coding",
+  title: "Craden",
+  applicationName: "Craden",
+  description: "Craden — conversational assistant for research, writing, and coding",
   icons: {
     icon: "/favicon.png",
     shortcut: "/favicon.png",
     apple: "/apple-touch-icon.png",
   },
   openGraph: {
-    title: "Cavix",
-    siteName: "Cavix",
-    description: "Cavix — conversational assistant for research, writing, and coding",
+    title: "Craden",
+    siteName: "Craden",
+    description: "Craden — conversational assistant for research, writing, and coding",
     images: "/favicon.png",
   },
 };

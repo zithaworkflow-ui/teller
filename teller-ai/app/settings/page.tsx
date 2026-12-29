@@ -81,7 +81,7 @@ export default function AccountSettingsPage() {
   const [anomalyReportError, setAnomalyReportError] = useState("");
 
   const accountProfile = {
-    name: [firstName, surname].filter(Boolean).join(" ") || user?.name || "Cavix User",
+    name: [firstName, surname].filter(Boolean).join(" ") || user?.name || "Craden User",
     email: user?.email || "user@example.com",
     picture:
       profilePicture ||
@@ -410,7 +410,7 @@ export default function AccountSettingsPage() {
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = `cavix-accounts-${new Date().toISOString().slice(0, 10)}.json`;
+      link.download = `craden-accounts-${new Date().toISOString().slice(0, 10)}.json`;
       document.body.append(link);
       link.click();
       link.remove();
@@ -462,7 +462,7 @@ export default function AccountSettingsPage() {
         body: JSON.stringify({ confirmationName: deleteAccountConfirmation }),
       });
       const result = await response.json();
-      if (!response.ok) throw new Error(result.error || "Could not delete Cavix data.");
+      if (!response.ok) throw new Error(result.error || "Could not delete Craden data.");
       localStorage.removeItem(preferencesKey);
       await logout({ logoutParams: { returnTo: window.location.origin } });
     } catch (error) {
@@ -753,7 +753,7 @@ export default function AccountSettingsPage() {
                 <div>
                   <h2 className="text-lg font-semibold">Saved AI memory</h2>
                   <p className="mt-2 max-w-2xl text-sm text-neutral-400">
-                    Only details you add here or explicitly ask Cavix to remember are saved. They can personalize future Cavix chats. Review or delete them at any time.
+                    Only details you add here or explicitly ask Craden to remember are saved. They can personalize future Craden chats. Review or delete them at any time.
                   </p>
                 </div>
                 {userMemories.length > 0 && (
@@ -1033,9 +1033,9 @@ export default function AccountSettingsPage() {
 
           {isAuthenticated && user?.sub !== LOCAL_TEST_USER_ID && (
             <section className="rounded-xl border border-red-900/60 bg-red-950/20 p-5">
-              <h2 className="text-lg font-semibold text-red-200">Delete Cavix data</h2>
+              <h2 className="text-lg font-semibold text-red-200">Delete Craden data</h2>
               <p className="mt-2 text-sm text-neutral-300">
-                This permanently deletes your Cavix profile, chats, uploaded and generated media, memories, usage data, personal voice sample, and saved Google connection. Your sign-in account remains active and can be used to sign up again. This cannot be undone.
+                This permanently deletes your Craden profile, chats, uploaded and generated media, memories, usage data, personal voice sample, and saved Google connection. Your sign-in account remains active and can be used to sign up again. This cannot be undone.
               </p>
               <p className="mt-2 text-sm text-amber-200">
                 Deleting your account does not cancel a paid subscription. Cancel billing separately before proceeding.
@@ -1067,7 +1067,7 @@ export default function AccountSettingsPage() {
                   {isDeletingAccount
                     ? <LoaderCircle aria-hidden="true" className="h-4 w-4 animate-spin" />
                     : <Trash2 aria-hidden="true" className="h-4 w-4" />}
-                  {isDeletingAccount ? "Deleting data..." : "Permanently delete Cavix data"}
+                  {isDeletingAccount ? "Deleting data..." : "Permanently delete Craden data"}
                 </button>
                 {deleteAccountError && <p role="alert" className="text-sm text-red-300">{deleteAccountError}</p>}
               </form>

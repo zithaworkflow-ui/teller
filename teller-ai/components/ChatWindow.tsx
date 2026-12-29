@@ -50,7 +50,6 @@ import {
 } from "lucide-react";
 import katex from "katex";
 import "katex/dist/katex.min.css";
-import cavixEmblem from "../cavix.png";
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { encodeAudioChunksToWav } from "@/lib/recording-audio";
 import { getExplicitMemoryRequest } from "@/lib/user-memory";
@@ -591,7 +590,7 @@ function ChatDocumentCard({
 
 type Theme = "auto" | "dark" | "light";
 type VoiceReplySegment = { text: string; duration: number };
-function getCavixGreeting() {
+function getCradenGreeting() {
   return "Hello! What would you like me to help you accomplish?";
 }
 
@@ -676,8 +675,8 @@ function resizePromptInput(textarea: HTMLTextAreaElement | null) {
 function getModeGreeting(agent: AgentMode) {
   if (agent === "maps") return "Hi! I’m CyberMaps. What place or route would you like to explore?";
   if (agent === "monday") return "Hi! I’m your monday.com agent. What would you like to find or manage?";
-  if (agent === "code") return "Hi! I’m Code Fixer. What should I inspect or fix in the Cavix repository?";
-  return getCavixGreeting();
+  if (agent === "code") return "Hi! I’m Code Fixer. What should I inspect or fix in the Craden repository?";
+  return getCradenGreeting();
 }
 
 const IMAGE_ARTIFACT_PATTERN = /\b(?:pic|picture|image|photo|photograph|artwork|illustration|drawing|painting|logo|icon|avatar|poster|banner|wallpaper|diagram|graphic|thumbnail|cover art)\b/i;
@@ -904,7 +903,7 @@ function getMarkdownTableAlignments(delimiterLine: string, columnCount: number) 
 function getImageDownloadFilename(imageUrl: string, index: number) {
   const mediaType = imageUrl.match(/^data:(image\/[a-z0-9.+-]+)/i)?.[1]?.toLowerCase();
   const extension = mediaType?.slice("image/".length) || "png";
-  return `cavix-generated-${index + 1}.${extension === "jpeg" ? "jpg" : extension}`;
+  return `craden-generated-${index + 1}.${extension === "jpeg" ? "jpg" : extension}`;
 }
 
 function getImageContentType(imageUrl: string) {
@@ -1353,7 +1352,7 @@ export default function ChatWindow() {
   const [messages, setMessages] = useState<Message[]>([
     {
       role: "assistant",
-      content: getCavixGreeting(),
+      content: getCradenGreeting(),
       createdAt: Date.now(),
     },
   ]);
@@ -1634,7 +1633,7 @@ export default function ChatWindow() {
   const [, setDailyImageLimit] = useState(5);
   const [confirmingActionId, setConfirmingActionId] = useState<string | null>(null);
   const accountProfile = {
-    name: user?.name || "Cavix User",
+    name: user?.name || "Craden User",
     email: user?.email || "user@example.com",
     picture:
       profilePicture ||
@@ -1818,7 +1817,7 @@ export default function ChatWindow() {
       setMessages([
         {
           role: "assistant",
-          content: getCavixGreeting(),
+          content: getCradenGreeting(),
           createdAt: Date.now(),
         },
       ]);
@@ -1826,7 +1825,7 @@ export default function ChatWindow() {
         const initialMessages: Message[] = [
           {
             role: "assistant",
-            content: getCavixGreeting(),
+            content: getCradenGreeting(),
             createdAt: Date.now(),
           },
         ];
@@ -1875,7 +1874,7 @@ export default function ChatWindow() {
             const initialMessages: Message[] = [
               {
                 role: "assistant",
-                content: getCavixGreeting(),
+                content: getCradenGreeting(),
                 createdAt: Date.now(),
               },
             ];
@@ -2207,7 +2206,7 @@ export default function ChatWindow() {
     setActiveMapQuery("");
     setMessages([{
       role: "assistant",
-      content: getCavixGreeting(),
+      content: getCradenGreeting(),
       createdAt: Date.now(),
     }]);
     setInput("");
@@ -3238,7 +3237,7 @@ export default function ChatWindow() {
             }));
           })
         : await response.json() as ChatResponsePayload;
-      if (!response.ok) throw new Error(data.error || "Cavix could not complete that request.");
+      if (!response.ok) throw new Error(data.error || "Craden could not complete that request.");
       return data;
     };
     try {
@@ -4146,7 +4145,7 @@ export default function ChatWindow() {
     setSelectedWriteTemplatePrompt(null);
     promptUndoStackRef.current = [];
     setPendingFile(message.file || null);
-    window.setTimeout(() => document.querySelector<HTMLInputElement>("input[placeholder='Ask Cavix anything...']")?.focus(), 0);
+    window.setTimeout(() => document.querySelector<HTMLInputElement>("input[placeholder='Ask Craden anything...']")?.focus(), 0);
   }
 
   async function submitImageEdit() {
@@ -4215,7 +4214,7 @@ export default function ChatWindow() {
       ? "monday.com"
       : activeAgent === "code"
         ? "Code Fixer"
-        : "Cavix";
+        : "Craden";
   const normalizedHistorySearchQuery = historySearchQuery.trim().toLocaleLowerCase();
   const matchingModeHistories = modeHistories.filter((history) => (
     !normalizedHistorySearchQuery ||
@@ -4237,7 +4236,7 @@ export default function ChatWindow() {
     messages.every((message) => message.role !== "user");
   const shouldHideWelcomeGreeting = messages.some((message) => message.role === "user") &&
     messages[0]?.role === "assistant" &&
-    messages[0].content === getCavixGreeting();
+    messages[0].content === getCradenGreeting();
   const selectedPrompt = PROMPT_SUGGESTIONS.find(
     (prompt) => prompt.action === selectedPromptAction,
   );
@@ -4375,12 +4374,7 @@ export default function ChatWindow() {
         <div className="flex h-full flex-col">
           <div className="mb-4">
             <div className="mb-2 flex h-10 items-center justify-between">
-              <Image
-                src={cavixEmblem}
-                alt=""
-                priority
-                className="h-10 w-10 rounded-full object-cover drop-shadow-[0_0_16px_rgba(59,130,246,0.3)]"
-              />
+              <span className="text-xl font-bold tracking-tight">Craden</span>
               <div className="flex items-center gap-1">
                 <button className="flex h-9 w-9 items-center justify-center rounded-md text-neutral-300 transition hover:bg-neutral-800 hover:text-white md:hidden" onClick={() => setIsSidebarOpen(false)} aria-label="Close sidebar" title="Close sidebar">
                   <PanelLeftClose size={18} aria-hidden="true" />
@@ -4892,7 +4886,7 @@ export default function ChatWindow() {
                       <div className="mb-3 flex items-center justify-between gap-3">
                         <div>
                           <h2 id="installed-tools-heading" className="text-lg font-semibold text-white">Installed addons</h2>
-                          <p className="mt-1 text-sm text-neutral-500">Connected apps ready for Cavix to use.</p>
+                          <p className="mt-1 text-sm text-neutral-500">Connected apps ready for Craden to use.</p>
                         </div>
                         <span className="rounded-full border border-neutral-700 px-2.5 py-1 text-xs text-neutral-400">
                           {integrationToolkits.filter(isToolkitInstalled).length} installed
@@ -5262,7 +5256,7 @@ export default function ChatWindow() {
                           </button>
                           <a
                             href={selectedHistoryPreview.image.imageUrl}
-                            download={`cavix-generated-${selectedHistoryPreview.image.id}.png`}
+                            download={`craden-generated-${selectedHistoryPreview.image.id}.png`}
                             className="rounded-lg border border-neutral-700 px-3 py-2 text-xs text-neutral-200 hover:bg-neutral-800"
                           >
                             Download
@@ -5707,8 +5701,8 @@ export default function ChatWindow() {
                 aria-label={isGeneratingImage
                   ? `Estimated image generation progress: ${imageGenerationProgress}%`
                   : researchSites.length > 0
-                    ? `Researching ${researchSites.length} websites; Cavix is thinking`
-                    : "Cavix is thinking"}
+                    ? `Researching ${researchSites.length} websites; Craden is thinking`
+                    : "Craden is thinking"}
               >
                 {activeAgent === "teller" && researchSites.length > 0 && (
                   <div
@@ -6101,7 +6095,7 @@ export default function ChatWindow() {
                         ? "Describe the project you want to build..."
                         : selectedPromptAction
                           ? "Complete your prompt..."
-                          : "Ask Cavix anything..."
+                          : "Ask Craden anything..."
                     }
                     value={input}
                     disabled={loading}
@@ -6138,7 +6132,7 @@ export default function ChatWindow() {
                         void sendMessage();
                       }
                     }}
-                    aria-label="Message Cavix"
+                    aria-label="Message Craden"
                   />
                 )}
 
@@ -6297,7 +6291,7 @@ export default function ChatWindow() {
                 {speechError && <p className="px-3 pt-2 text-xs text-rose-300" role="alert">{speechError}</p>}
             </div>
             <p className="mt-2 px-3 text-center text-xs text-neutral-500">
-              Cavix can make mistakes. Check important information.{" "}
+              Craden can make mistakes. Check important information.{" "}
               {hasSession
                 ? "To save a memory, start a message with “Remember that…”"
                 : "Sign in to save personal memories."}

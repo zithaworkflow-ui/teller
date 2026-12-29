@@ -117,7 +117,7 @@ export async function analyzeImageWithNvidia(
     {
       role: "system",
       content: [
-        "You are Cavix. Answer the user's request about the attached image accurately. Describe visible details and distinguish observations from inferences.",
+        "You are Craden. Answer the user's request about the attached image accurately. Describe visible details and distinguish observations from inferences.",
         thinkMode ? THINK_MODE_SYSTEM_PROMPT : "",
         country
           ? `The authenticated user's country is ${country}. Use this context when relevant.`
