@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/auth0-auth";
 import { startCodeGenerationWorker } from "@/lib/code-generation-worker";
-import { classifyCodeIntent } from "@/lib/code-intent";
 import {
   enqueueCodeGenerationJob,
   getCurrentUsageDate,
@@ -76,31 +75,14 @@ export async function POST(request: Request) {
         { status: 400 },
       );
     }
-    let sourceCode: string | null;
-    let decisionUsed = false;
-    if (typeof body.sourceCode === "string") {
-      if (!body.sourceCode.trim() || body.sourceCode.length > MAX_SOURCE_CODE_LENGTH) {
-        return NextResponse.json(
-          { error: `The supplied source code must be between 1 and ${MAX_SOURCE_CODE_LENGTH} characters.` },
-          { status: 413 },
-        );
-      }
-      sourceCode = body.sourceCode;
-      decisionUsed = (await classifyCodeIntent(prompt)).decisionUsed;
-    } else if (body.automatic === true && body.sourceCode === undefined) {
-      const codeDecision = await classifyCodeIntent(prompt);
-      if (codeDecision.intent !== "PROJECT_ZIP") {
-        return NextResponse.json({
-          strategy: "SHOW_CODE",
-          decisionUsed: codeDecision.decisionUsed,
-        });
-      }
-      sourceCode = null;
-      decisionUsed = codeDecision.decisionUsed;
-    } else {
+    if ("sourceCode" in body && typeof body.sourceCode !== "string") {
+      return NextResponse.json({ error: "The supplied source code must be text." }, { status: 400 });
+    }
+    const sourceCode = typeof body.sourceCode === "string" ? body.sourceCode : null;
+    if (sourceCode !== null && (!sourceCode.trim() || sourceCode.length > MAX_SOURCE_CODE_LENGTH)) {
       return NextResponse.json(
-        { error: "Create a project ZIP from a code response to start project generation." },
-        { status: 400 },
+        { error: `The supplied source code must be between 1 and ${MAX_SOURCE_CODE_LENGTH} characters.` },
+        { status: 413 },
       );
     }
     const workerError = startCodeGenerationWorkerOrRespond();
@@ -114,7 +96,7 @@ export async function POST(request: Request) {
       usageDate,
       usageReserved: false,
     });
-    return NextResponse.json({ jobId, status: "queued", decisionUsed }, {
+    return NextResponse.json({ jobId, status: "queued" }, {
       status: 202,
       headers: { "Retry-After": "3", "Cache-Control": "no-store" },
     });
@@ -168,7 +150,6 @@ export async function GET(request: Request) {
         "Content-Disposition": `attachment; filename="${job.projectName}.zip"`,
         "Cache-Control": "no-store",
         "X-Project-Message": encodeURIComponent(job.message || ""),
-        "X-Project-Verification": encodeURIComponent(JSON.stringify(job.verification)),
         "X-Project-File-Id": job.mediaId,
         "X-Content-Type-Options": "nosniff",
       },

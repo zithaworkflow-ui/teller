@@ -257,7 +257,7 @@ export default function AnamCallButton() {
         />
         <div className="relative flex min-h-24 items-center justify-center px-14 py-4">
           <p className="font-sans text-center text-3xl font-semibold leading-tight tracking-[-0.04em] text-neutral-200 sm:text-4xl">
-            {isStarting ? "Connecting to Grope..." : "You’re talking with Grope"}
+            {isStarting ? "Connecting to Cavix..." : "You’re talking with Cavix"}
           </p>
           <button
             type="button"

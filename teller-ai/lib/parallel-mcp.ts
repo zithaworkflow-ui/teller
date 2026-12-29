@@ -108,7 +108,7 @@ export async function initializeParallelMcp(signal?: AbortSignal): Promise<Paral
     params: {
       protocolVersion: MCP_PROTOCOL_VERSION,
       capabilities: {},
-      clientInfo: { name: "Teller AI", version: "1.0.0" },
+      clientInfo: { name: "Cavix", version: "1.0.0" },
     },
   }, signal);
   if (!result) throw new ParallelMcpError("Parallel MCP did not complete initialization.");
@@ -175,7 +175,7 @@ export async function callParallelTool(
   signal?: AbortSignal,
 ) {
   if (!ENABLED_PARALLEL_TOOLS.has(toolName)) {
-    throw new ParallelMcpError("That Parallel MCP tool is not enabled in Teller AI.");
+    throw new ParallelMcpError("That Parallel MCP tool is not enabled in Cavix.");
   }
   const result = await postMcpMessage(session, {
     jsonrpc: "2.0",

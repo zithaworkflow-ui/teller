@@ -1,7 +1,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { ArrowUpRight } from "lucide-react";
-import gropeEmblem from "../Grope.png";
+import cavixEmblem from "../cavix.png";
 
 const capabilities = ["Research", "Writing", "Ideas", "Code"];
 
@@ -16,14 +16,14 @@ export default function HomePage() {
 
       <div className="mx-auto flex min-h-dvh max-w-7xl flex-col px-5 sm:px-8">
         <header className="flex items-center justify-between border-b border-white/[0.09] py-5">
-          <Link href="/" aria-label="Grope home" className="flex items-center gap-3">
+          <Link href="/" aria-label="Cavix home" className="flex items-center gap-3">
             <Image
-              src={gropeEmblem}
+              src={cavixEmblem}
               alt=""
               priority
               className="h-10 w-10 rounded-full object-cover drop-shadow-[0_0_16px_rgba(59,130,246,0.3)]"
             />
-            <span className="text-sm font-semibold tracking-[0.18em]">Grope</span>
+            <span className="text-sm font-semibold tracking-[0.18em]">Cavix</span>
           </Link>
 
           <nav aria-label="Main navigation" className="flex items-center gap-3 sm:gap-6">
@@ -76,22 +76,22 @@ export default function HomePage() {
               className="absolute left-1/2 top-1/2 aspect-square w-[62%] -translate-x-1/2 -translate-y-1/2 rotate-[-24deg] rounded-full border border-dashed border-sky-200/15"
             />
             <div className="relative overflow-hidden rounded-[1.75rem] border border-blue-100/15 bg-[#080808]/90 p-2 shadow-[0_32px_100px_rgba(0,0,0,0.55)] backdrop-blur-xl sm:rounded-[2rem] sm:p-3">
-              <div className="relative overflow-hidden rounded-[1.25rem] sm:rounded-[1.5rem]">
+              <div className="relative overflow-hidden rounded-[1.25rem] bg-black sm:rounded-[1.5rem]">
                 <Image
-                  src={gropeEmblem}
-                  alt="The Grope emblem in black"
+                  src={cavixEmblem}
+                  alt="A futuristic metallic Cavix emblem"
                   width={1536}
                   height={1024}
                   priority
                   className="aspect-[3/2] w-full object-contain"
                 />
-                <div className="absolute inset-0 bg-gradient-to-t from-white/80 via-transparent to-transparent" />
+                <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
                 <div className="absolute bottom-5 left-5 right-5 flex items-end justify-between gap-4 text-left sm:bottom-7 sm:left-7 sm:right-7">
                   <div>
-                    <p className="text-[10px] font-medium uppercase tracking-[0.22em] text-neutral-600">
+                    <p className="text-[10px] font-medium uppercase tracking-[0.22em] text-sky-200/85">
                       A space to think
                     </p>
-                    <p className="mt-1 text-lg font-medium tracking-tight text-neutral-950 sm:text-xl">
+                    <p className="mt-1 text-lg font-medium tracking-tight text-white sm:text-xl">
                       Find your next bright idea.
                     </p>
                   </div>
@@ -108,7 +108,7 @@ export default function HomePage() {
             />
           </div>
 
-          <ul aria-label="T capabilities" className="mt-8 flex flex-wrap justify-center gap-2 pb-14">
+          <ul aria-label="Cavix capabilities" className="mt-8 flex flex-wrap justify-center gap-2 pb-14">
             {capabilities.map((capability) => (
               <li
                 key={capability}

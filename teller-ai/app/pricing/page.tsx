@@ -23,7 +23,7 @@ export default function PricingPage() {
         <div className="mb-12 text-center">
           <h1 className="text-4xl font-bold md:text-5xl">Pricing</h1>
           <p className="mt-4 text-neutral-300">
-            Choose the Teller plan that works for you.
+            Choose the Cavix plan that works for you.
           </p>
         </div>
 
@@ -54,7 +54,7 @@ export default function PricingPage() {
 
           <PricingCard
             name="Business"
-            price="R19/mo"
+            price="R60/mo"
             paypalPlan="business-monthly"
             features={[
               "5,000 messages per month",
@@ -68,7 +68,7 @@ export default function PricingPage() {
 
           <PricingCard
             name="Pro (Yearly)"
-            price="R132/yr"
+            price="R100/yr"
             paypalPlan="pro-yearly"
             features={[
               "1,000 messages per month",
@@ -82,7 +82,7 @@ export default function PricingPage() {
 
           <PricingCard
             name="Business (Yearly)"
-            price="R228/yr"
+            price="R400/yr"
             paypalPlan="business-yearly"
             features={[
               "5,000 messages per month",

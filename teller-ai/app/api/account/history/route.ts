@@ -250,18 +250,6 @@ async function toClientHistory(history: ReturnType<typeof sanitizeHistory>, user
               };
             }
           }
-          const videoStoragePath = "videoStoragePath" in message && typeof message.videoStoragePath === "string"
-            ? message.videoStoragePath.slice("postgres:".length)
-            : "";
-          if (/^[0-9a-f-]{36}$/i.test(videoStoragePath)) {
-            const media = await getUserChatMedia(userId, videoStoragePath);
-            if (media) {
-              message = {
-                ...message,
-                videoUrl: `data:${media.contentType};base64,${media.mediaData.toString("base64")}`,
-              };
-            }
-          }
           const mediaId = file?.storagePath?.startsWith("postgres:")
             ? file.storagePath.slice("postgres:".length)
             : "";

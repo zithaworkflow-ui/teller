@@ -1,10 +1,6 @@
 import { Pool } from "pg";
 import { MAX_USER_MEMORIES, MAX_USER_MEMORY_CHARS } from "@/lib/user-memory";
 import type { PendingAppAction } from "@/lib/composio";
-import type { CodeProjectVerification } from "@/lib/code-generation-types";
-
-const MAX_ACTIVE_CODE_GENERATION_JOBS_PER_USER = 4;
-const MAX_ACTIVE_CODE_GENERATION_JOBS_PER_HISTORY = 8;
 
 type UserChatData = {
   history: unknown[];
@@ -66,51 +62,34 @@ export type UserCodeGenerationJob = {
   mediaId: string | null;
   projectName: string | null;
   message: string | null;
-  verification: CodeProjectVerification | null;
   error: string | null;
 };
 
-function parseCodeProjectVerification(value: unknown): CodeProjectVerification | null {
-  if (value === null) return null;
-  if (typeof value !== "object" || Array.isArray(value)) {
-    throw new Error("Stored project verification data is invalid.");
-  }
-  const verification = value as Record<string, unknown>;
-  if (
-    (verification.kind !== "static" && verification.kind !== "application") ||
-    !Array.isArray(verification.checks) ||
-    !verification.checks.every((check): check is string => typeof check === "string")
-  ) {
-    throw new Error("Stored project verification data is invalid.");
-  }
-  return { kind: verification.kind, checks: verification.checks };
-}
-
 const globalForPostgres = globalThis as typeof globalThis & {
-  tellerPostgresPool?: Pool;
-  tellerPostgresSchema?: Promise<void>;
-  tellerCyberAgentPostgresPool?: Pool;
-  tellerCyberAgentPostgresSchema?: Promise<void>;
+  cavixPostgresPool?: Pool;
+  cavixPostgresSchema?: Promise<void>;
+  cavixCyberAgentPostgresPool?: Pool;
+  cavixCyberAgentPostgresSchema?: Promise<void>;
 };
 
 function getPool() {
-  if (!globalForPostgres.tellerPostgresPool) {
+  if (!globalForPostgres.cavixPostgresPool) {
     const connectionString = process.env.DATABASE_URL;
     if (!connectionString) throw new Error("DATABASE_URL is not configured.");
-    globalForPostgres.tellerPostgresPool = new Pool({ connectionString, max: 5 });
+    globalForPostgres.cavixPostgresPool = new Pool({ connectionString, max: 5 });
   }
-  return globalForPostgres.tellerPostgresPool;
+  return globalForPostgres.cavixPostgresPool;
 }
 
 function getCyberAgentPool() {
-  if (!globalForPostgres.tellerCyberAgentPostgresPool) {
+  if (!globalForPostgres.cavixCyberAgentPostgresPool) {
     const connectionString = process.env.CYBERMAIL_DATABASE_URL || process.env.DATABASE_URL;
     if (!connectionString) {
       throw new Error("CYBERMAIL_DATABASE_URL or DATABASE_URL must be configured.");
     }
-    globalForPostgres.tellerCyberAgentPostgresPool = new Pool({ connectionString, max: 5 });
+    globalForPostgres.cavixCyberAgentPostgresPool = new Pool({ connectionString, max: 5 });
   }
-  return globalForPostgres.tellerCyberAgentPostgresPool;
+  return globalForPostgres.cavixCyberAgentPostgresPool;
 }
 
 async function deleteUserRows(pool: Pool, userId: string, statements: string[]) {
@@ -130,8 +109,8 @@ async function deleteUserRows(pool: Pool, userId: string, statements: string[]) 
 }
 
 async function ensureSchema() {
-  if (!globalForPostgres.tellerPostgresSchema) {
-    globalForPostgres.tellerPostgresSchema = getPool().query(`
+  if (!globalForPostgres.cavixPostgresSchema) {
+    globalForPostgres.cavixPostgresSchema = getPool().query(`
       CREATE TABLE IF NOT EXISTS teller_user_chat_data (
         user_id TEXT PRIMARY KEY,
         usage_month TEXT NOT NULL,
@@ -224,29 +203,14 @@ async function ensureSchema() {
           media_id UUID,
           project_name TEXT,
           message TEXT,
-          verification JSONB,
           error TEXT,
           created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
       `);
       await getPool().query(`
-        ALTER TABLE teller_code_generation_jobs
-        ADD COLUMN IF NOT EXISTS verification JSONB
-      `);
-      await getPool().query(`
         CREATE INDEX IF NOT EXISTS teller_code_generation_jobs_queue_idx
         ON teller_code_generation_jobs (status, created_at)
-      `);
-      await getPool().query(`
-        CREATE INDEX IF NOT EXISTS teller_code_generation_jobs_active_user_idx
-        ON teller_code_generation_jobs (user_id, updated_at)
-        WHERE status = 'running'
-      `);
-      await getPool().query(`
-        CREATE INDEX IF NOT EXISTS teller_code_generation_jobs_active_history_idx
-        ON teller_code_generation_jobs (user_id, history_id, updated_at)
-        WHERE status = 'running'
       `);
       await getPool().query(`
         CREATE TABLE IF NOT EXISTS teller_user_profile_pictures (
@@ -329,16 +293,16 @@ async function ensureSchema() {
         ON teller_anomaly_events (status, last_seen_at DESC)
       `);
     }).catch((error: unknown) => {
-      globalForPostgres.tellerPostgresSchema = undefined;
+      globalForPostgres.cavixPostgresSchema = undefined;
       throw error;
     });
   }
-  await globalForPostgres.tellerPostgresSchema;
+  await globalForPostgres.cavixPostgresSchema;
 }
 
 async function ensureCyberAgentSchema() {
-  if (!globalForPostgres.tellerCyberAgentPostgresSchema) {
-    globalForPostgres.tellerCyberAgentPostgresSchema = getCyberAgentPool().query(`
+  if (!globalForPostgres.cavixCyberAgentPostgresSchema) {
+    globalForPostgres.cavixCyberAgentPostgresSchema = getCyberAgentPool().query(`
       CREATE TABLE IF NOT EXISTS teller_google_connections (
         user_id TEXT PRIMARY KEY,
         email TEXT NOT NULL,
@@ -367,11 +331,11 @@ async function ensureCyberAgentSchema() {
         )
       `);
     }).catch((error: unknown) => {
-      globalForPostgres.tellerCyberAgentPostgresSchema = undefined;
+      globalForPostgres.cavixCyberAgentPostgresSchema = undefined;
       throw error;
     });
   }
-  await globalForPostgres.tellerCyberAgentPostgresSchema;
+  await globalForPostgres.cavixCyberAgentPostgresSchema;
 }
 
 export async function saveGoogleOAuthState(
@@ -945,11 +909,10 @@ export async function getUserCodeGenerationJob(userId: string, jobId: string): P
     media_id: string | null;
     project_name: string | null;
     message: string | null;
-    verification: unknown;
     error: string | null;
   }>(
     `
-      SELECT id, status, media_id, project_name, message, verification, error
+      SELECT id, status, media_id, project_name, message, error
       FROM teller_code_generation_jobs
       WHERE user_id = $1 AND id = $2
     `,
@@ -963,7 +926,6 @@ export async function getUserCodeGenerationJob(userId: string, jobId: string): P
         mediaId: row.media_id,
         projectName: row.project_name,
         message: row.message,
-        verification: parseCodeProjectVerification(row.verification),
         error: row.error,
       }
     : null;
@@ -974,7 +936,6 @@ export async function claimCodeGenerationJob(workerId: string): Promise<CodeGene
   const client = await getPool().connect();
   try {
     await client.query("BEGIN");
-    await client.query("SELECT pg_advisory_xact_lock(hashtext('teller_code_generation_jobs_claim'))");
     const result = await client.query<{
       id: string;
       user_id: string;
@@ -985,36 +946,14 @@ export async function claimCodeGenerationJob(workerId: string): Promise<CodeGene
       usage_reserved: boolean;
     }>(
       `
-        SELECT candidate.id, candidate.user_id, candidate.history_id, candidate.prompt,
-               candidate.source_code, candidate.usage_date, candidate.usage_reserved
-        FROM teller_code_generation_jobs AS candidate
-        WHERE (
-            candidate.status = 'queued'
-            OR (candidate.status = 'running' AND candidate.updated_at < NOW() - INTERVAL '3 minutes')
-          )
-          AND (
-            SELECT COUNT(*)
-            FROM teller_code_generation_jobs AS active
-            WHERE active.user_id = candidate.user_id
-              AND active.status = 'running'
-              AND active.updated_at >= NOW() - INTERVAL '3 minutes'
-          ) < $1
-          AND (
-            SELECT COUNT(*)
-            FROM teller_code_generation_jobs AS active
-            WHERE active.user_id = candidate.user_id
-              AND active.history_id = candidate.history_id
-              AND active.status = 'running'
-              AND active.updated_at >= NOW() - INTERVAL '3 minutes'
-          ) < $2
-        ORDER BY candidate.created_at
+        SELECT id, user_id, history_id, prompt, source_code, usage_date, usage_reserved
+        FROM teller_code_generation_jobs
+        WHERE status = 'queued'
+          OR (status = 'running' AND updated_at < NOW() - INTERVAL '3 minutes')
+        ORDER BY created_at
         LIMIT 1
-        FOR UPDATE OF candidate SKIP LOCKED
+        FOR UPDATE SKIP LOCKED
       `,
-      [
-        MAX_ACTIVE_CODE_GENERATION_JOBS_PER_USER,
-        MAX_ACTIVE_CODE_GENERATION_JOBS_PER_HISTORY,
-      ],
     );
     const row = result.rows[0];
     if (!row) {
@@ -1066,7 +1005,6 @@ export async function completeCodeGenerationJob(input: {
   fileName: string;
   projectName: string;
   message: string;
-  verification: CodeProjectVerification;
   mediaData: Buffer;
 }) {
   await ensureSchema();
@@ -1104,17 +1042,11 @@ export async function completeCodeGenerationJob(input: {
     await client.query(
       `
         UPDATE teller_code_generation_jobs
-        SET status = 'completed', media_id = $2, project_name = $3, message = $4, verification = $5::jsonb,
+        SET status = 'completed', media_id = $2, project_name = $3, message = $4,
             prompt = '', source_code = NULL, updated_at = NOW()
         WHERE id = $1
       `,
-      [
-        input.job.id,
-        mediaId,
-        input.projectName,
-        input.message.slice(0, 1000),
-        JSON.stringify(input.verification),
-      ],
+      [input.job.id, mediaId, input.projectName, input.message.slice(0, 1000)],
     );
     await client.query("COMMIT");
     return mediaId;

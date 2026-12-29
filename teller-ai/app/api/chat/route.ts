@@ -1,23 +1,19 @@
 import { NextResponse } from "next/server";
 import {
-  callTellerAI,
-  callTellerAIWithTools,
-  formatTellerAIReply,
+  callCavix,
+  callCavixWithTools,
+  formatCavixReply,
   getAffordableOutputTokens,
   getConfiguredMaxThinkOutputTokens,
   isPromptTokenLimitError,
-  type TellerAIMessage,
-  type TellerToolCall,
+  type CavixMessage,
+  type CavixToolCall,
 } from "@/lib/ai";
-import { hasCloudflareChatProvider } from "@/lib/cloudflare-chat";
-import { CLOUDFLARE_DEFAULT_CHAT_MODEL } from "@/lib/cloudflare-ai";
-import { analyzeImageWithCloudflare } from "@/lib/cloudflare-image";
+import { hasNvidiaChatProvider } from "@/lib/nvidia-chat";
+import { getNvidiaComposioDiscoveryModel } from "@/lib/nvidia-ai";
+import { analyzeImageWithNvidia } from "@/lib/nvidia-image";
 import {
   inferDocumentIntent,
-  requestsFileAttachmentsInDocument,
-  requestsFilesForDocx,
-  requestsFilesForPptx,
-  requestsFilesForXlsx,
   requestsImagesInDocument,
   requestsResearchedImagesInDocument,
   stripMarkdownImageMarkup,
@@ -116,8 +112,6 @@ const QUESTION_START =
 const MAX_TOOL_CALLS_PER_REQUEST = 12;
 const MAX_TOOL_TURNS_PER_REQUEST = 8;
 const GOOGLE_MAPS_EMBED_TOOL_SLUG = "GOOGLE_MAPS_MAPS_EMBED_API";
-const POWERPOINT_REQUEST_PATTERN =
-  /\b(?:power\s*points?|presentations?|slides?|slide\s+decks?|pptx?|pptm|ppsx?|ppsm|potx?|potm)\b/i;
 const COMPOSIO_META_TOOL_SLUGS = [
   "COMPOSIO_SEARCH_TOOLS",
   "COMPOSIO_GET_TOOL_SCHEMAS",
@@ -430,7 +424,7 @@ function isRetryableModelError(error: unknown) {
         statusCode === 425 ||
         statusCode === 429 ||
         (statusCode >= 500 && statusCode <= 599))) ||
-    /Cloudflare chat request failed \((?:408|409|425|429|5\d\d)\)/i.test(message) ||
+    /NVIDIA chat request failed \((?:408|409|425|429|5\d\d)\)/i.test(message) ||
     /\b(?:fetch failed|network error|ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket hang up)\b/i.test(message);
 }
 
@@ -454,7 +448,7 @@ async function retryModelGeneration<T>(
 type ValidatedToolCallBatch =
   | {
       ok: true;
-      calls: TellerToolCall[];
+      calls: CavixToolCall[];
       argumentsById: Map<string, Record<string, unknown>>;
     }
   | { ok: false; reason: string };
@@ -485,7 +479,7 @@ function validateModelToolCalls(
     requiredByToolName.set(tool.function.name, required);
   }
   const availableNames = new Set(requiredByToolName.keys());
-  const calls: TellerToolCall[] = [];
+  const calls: CavixToolCall[] = [];
   const argumentsById = new Map<string, Record<string, unknown>>();
   const callIds = new Set<string>();
 
@@ -766,13 +760,10 @@ async function runParallelResearch(
   userName: string | undefined,
   userMemory: string[],
   onSites: (sites: string[]) => void,
-  onDecisionUsed: () => void,
   signal: AbortSignal,
   historyId: string | null,
   persistGeneratedFiles: boolean,
   codeAgentAnomalyReport: Pick<AnomalyEvent, "id" | "title" | "findings"> | null = null,
-  codeGenerationMode = false,
-  attachedDocumentImage: OfficeWordImage | null = null,
 ) {
   const isMapsAgent = agentMode === "maps";
   const isSpecialtyAgent = agentMode !== "teller";
@@ -804,7 +795,7 @@ async function runParallelResearch(
     [latestUserContent, previousAssistantContext || ""].join("\n"),
   );
   const requestsResearchedImages = requestsResearchedImagesInDocument(latestUserContent);
-  const isPowerPointRequest = POWERPOINT_REQUEST_PATTERN.test(
+  const isPowerPointRequest = /\b(?:power\s*points?|presentations?|slides?|slide\s+decks?|pptx?|pptm|ppsx?|ppsm|potx?|potm)\b/i.test(
     [latestUserContent, previousAssistantContext || ""].join("\n"),
   );
   const isSpreadsheetRequest = /\b(?:excel|spreadsheet|workbook|worksheet|xlsx)\b/i.test(
@@ -828,19 +819,15 @@ async function runParallelResearch(
         signal,
       )
     : null;
-  const requestsDocumentFileAttachments = requestsFileAttachmentsInDocument(latestUserContent);
-  const requestsDocxFileAttachments = requestsFilesForDocx(latestUserContent);
-  const requestsPptxFileAttachments = requestsFilesForPptx(latestUserContent);
-  const requestsXlsxFileAttachments = requestsFilesForXlsx(latestUserContent);
-  const documentImages: OfficeWordImage[] = attachedDocumentImage ? [attachedDocumentImage] : [];
-  if ((officeWordRequested || powerpointMcpRequested) && requestsImagesInDocument(latestUserContent)) {
+  const officeWordImages: OfficeWordImage[] = [];
+  if (officeWordRequested && requestsImagesInDocument(latestUserContent)) {
     const inlineImageUrl = typeof latestUserMessage?.imageUrl === "string"
       ? latestUserMessage.imageUrl
       : null;
-    if (inlineImageUrl && documentImages.length === 0) {
+    if (inlineImageUrl) {
       const image = parseImageDataUrl(inlineImageUrl);
       if (!image) throw new OfficeWordError("Attach a supported image under 3 MB to include it in the document.");
-      documentImages.push({
+      officeWordImages.push({
         data: image.bytes,
         contentType: image.mediaType,
         ...(typeof latestUserMessage?.documentImageDescription === "string"
@@ -855,7 +842,7 @@ async function runParallelResearch(
         ? latestUserMessage.imageStoragePath
         : "";
     const storedImageId = storedImagePath.match(/^postgres:([0-9a-f-]{36})$/i)?.[1];
-    if (storedImageId && documentImages.length === 0) {
+    if (storedImageId && !officeWordImages.length) {
       if (!userId) throw new OfficeWordError("Sign in to include a saved generated image in the document.");
       const image = await getUserChatImage(userId, storedImageId);
       if (
@@ -865,7 +852,7 @@ async function runParallelResearch(
       ) {
         throw new OfficeWordError("The generated image could not be loaded for the document.");
       }
-      documentImages.push({
+      officeWordImages.push({
         data: image.mediaData,
         contentType: image.contentType,
         ...(typeof latestUserMessage?.documentImageDescription === "string"
@@ -873,7 +860,7 @@ async function runParallelResearch(
           : {}),
       });
     }
-    if (documentImages.length === 0 && !requestsResearchedImages) {
+    if (officeWordImages.length === 0 && !requestsResearchedImages) {
       const message = "No image is available to embed. Attach an image or ask for an original illustration to be generated.";
       throw new OfficeWordError(message, message);
     }
@@ -941,7 +928,7 @@ async function runParallelResearch(
     : null;
   const toolIntent = isStandaloneAcknowledgement
     ? "CHAT_ONLY"
-    : await classifyToolIntent(latestUserContent, previousAssistantContext, onDecisionUsed);
+    : await classifyToolIntent(latestUserContent, previousAssistantContext);
   const hasComposioIntent =
     isSpecialtyAgent ||
     documentIntent ||
@@ -989,7 +976,7 @@ async function runParallelResearch(
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
         const recoveredReply = await retryModelGeneration(
-          () => callTellerAI(
+          () => callCavix(
             recoveryMessages.map((message) => ({
               ...message,
               role: message.role,
@@ -1003,9 +990,6 @@ async function runParallelResearch(
               maxTokens: thinkMode ? thinkOutputTokenLimit : undefined,
               signal,
               systemPrompt: [
-                codeGenerationMode
-                  ? "Provide the requested implementation directly in this chat using fenced, language-labeled code blocks, with filenames for multi-file projects. Do not start project generation or claim to create a ZIP; ZIP creation is available only through the user's explicit Create project ZIP action."
-                  : "",
                 userId
                   ? "The user is signed in to this chat. Do not ask them to sign in to save chat history or generate images; this does not authorize connected apps."
                   : "",
@@ -1072,7 +1056,7 @@ async function runParallelResearch(
     !needsComposioTools
   ) {
     const response = await retryModelGeneration(
-      () => callTellerAI(
+      () => callCavix(
         messages.map((message) => ({
           role: message.role,
           content: typeof message.content === "string" ? message.content : "",
@@ -1251,7 +1235,7 @@ async function runParallelResearch(
               slides: {
                 type: "array",
                 minItems: 1,
-                maxItems: 30 - documentImages.length,
+                maxItems: 30,
                 items: {
                   type: "object",
                   properties: {
@@ -1386,21 +1370,19 @@ async function runParallelResearch(
       turn === 0 &&
       composioDiscoveryTools.length > 0;
     const availableTools = isComposioDiscoveryTurn ? composioDiscoveryTools : tools;
-    let assistant: TellerAIMessage | null = null;
+    let assistant: CavixMessage | null = null;
     let maxTokens: number | undefined = thinkMode ? thinkOutputTokenLimit : undefined;
     let compactPrompt = false;
     for (let attempt = 0; attempt < 4; attempt += 1) {
       try {
         assistant = await retryModelGeneration(
-          () => callTellerAIWithTools(toolMessages, availableTools, {
+          () => callCavixWithTools(toolMessages, availableTools, {
           country,
           userName,
           userMemory,
           ...(isComposioDiscoveryTurn
             ? {
-                model: process.env.CLOUDFLARE_COMPOSIO_DISCOVERY_MODEL?.trim() ||
-                  process.env.CLOUDFLARE_CLASSIFIER_MODEL?.trim() ||
-                  CLOUDFLARE_DEFAULT_CHAT_MODEL,
+                model: getNvidiaComposioDiscoveryModel(),
                 toolChoice: "required" as const,
               }
             : {}),
@@ -1409,15 +1391,10 @@ async function runParallelResearch(
           thinkMode,
           signal,
           systemPrompt: [
-            ...(codeGenerationMode
-              ? [
-                  "Provide the requested implementation directly in this chat using fenced, language-labeled code blocks, with filenames for multi-file projects. Do not start project generation or claim to create a ZIP; ZIP creation is available only through the user's explicit Create project ZIP action.",
-                ]
-              : []),
             ...(agentMode === "code"
               ? [
                   [
-                    "You are Teller Code Fixer, a GitHub coding agent. Work only in the configured repository and never switch repositories.",
+                    "You are Cavix Code Fixer, a GitHub coding agent. Work only in the configured repository and never switch repositories.",
                     `The only allowed repository is ${CODE_AGENT_GITHUB_REPOSITORY.owner}/${CODE_AGENT_GITHUB_REPOSITORY.name}; its base branch is ${CODE_AGENT_GITHUB_REPOSITORY.baseBranch}.`,
                     ...(codeAgentAnomalyReport
                       ? [
@@ -1437,11 +1414,11 @@ async function runParallelResearch(
                 ]
               : agentMode === "maps"
               ? [
-                  "You are CyberMaps, the location and directions specialist. If asked your name or identity, say you are CyberMaps, not Grope. For greetings, introduce yourself briefly and ask what place or route the user wants to explore. Use Google Maps actions discovered through Composio for map lookups and routes. All connected apps installed by this user are available in every agent; use another app only when the user explicitly requests it. Search for the exact action needed, use its returned schema, and verify results. If the user is signed out and asks for a connected-app task, politely ask them to log in; do not display a login card.",
+                  "You are CyberMaps, the location and directions specialist. If asked your name or identity, say you are CyberMaps, not Cavix. For greetings, introduce yourself briefly and ask what place or route the user wants to explore. Use Google Maps actions discovered through Composio for map lookups and routes. All connected apps installed by this user are available in every agent; use another app only when the user explicitly requests it. Search for the exact action needed, use its returned schema, and verify results. If the user is signed out and asks for a connected-app task, politely ask them to log in; do not display a login card.",
                 ]
               : agentMode === "monday"
                 ? [
-                    "You are the monday.com workspace specialist. If asked your name or identity, say you are the monday.com agent, not Grope. For greetings, introduce yourself briefly and ask what the user wants to find or manage in monday.com. Use monday.com actions discovered through Composio for workspace tasks. All connected apps installed by this user are available in every agent; use another app only when the user explicitly requests it. Search for the exact action needed, use its returned schema, and verify results. If the user is signed out and asks for a connected-app task, politely ask them to log in; do not display a login card.",
+                    "You are the monday.com workspace specialist. If asked your name or identity, say you are the monday.com agent, not Cavix. For greetings, introduce yourself briefly and ask what the user wants to find or manage in monday.com. Use monday.com actions discovered through Composio for workspace tasks. All connected apps installed by this user are available in every agent; use another app only when the user explicitly requests it. Search for the exact action needed, use its returned schema, and verify results. If the user is signed out and asks for a connected-app task, politely ask them to log in; do not display a login card.",
                   ]
                 : []),
             ...(isComposioDiscoveryTurn
@@ -1453,7 +1430,7 @@ async function runParallelResearch(
                     ...(!isSpecialtyAgent
                       ? ["For document and file requests, search the user's current Tools-page app catalog for matching actions."]
                       : []),
-                    "Do not execute actions or write the final response; the Cloudflare chat model will continue after receiving your discovery results.",
+                    "Do not execute actions or write the final response; the NVIDIA chat model will continue after receiving your discovery results.",
                   ].join(" "),
                 ]
               : []),
@@ -1506,20 +1483,8 @@ async function runParallelResearch(
                     : "Treat the user's natural-language request as the document content. Never ask the user to provide tool schemas, blocks, or schema-shaped content. For a generic template, create a complete usable draft with relevant sections and bracketed placeholders for missing specifics. Never ask for a filename. For Documentero, choose a concise descriptive filename from the request and put it in the required fileName argument without an extension or path; the app applies the correct extension and safe filename. The app removes fileName before calling Documentero and returns the generated file as a download card after confirmation. Do not set embed or include external download links. For Composio, generate a descriptive filename and pass it only if the discovered schema supports it.",
                 ].join(" ")
               : "",
-            documentImages.length > 0
-              ? `The app will embed ${documentImages.length} provided image${documentImages.length === 1 ? "" : "s"} in the ${powerpointMcpRequested ? "PowerPoint presentation on separate slides" : "Word document after the title"}, with captions when available. Do not invent image details that the user has not described or ask the user to insert the image manually.`
-              : "",
-            requestsDocumentFileAttachments
-              ? "The user requests a file attachment or annex in a document. Resolve and verify the exact source path and MIME/extension. For DOCX, use the Word attachment tool or picture tool rather than printing the filename. For Markdown, use a valid relative link. For PDF, use only supported embedding or a clearly labeled annex/link. Never claim attachment success until the output was inspected."
-              : "",
-            requestsDocxFileAttachments
-              ? "Apply the attach-files-to-docx skill. Resolve absolute paths for both the DOCX and source file. Never add raw filenames or Markdown image syntax to DOCX paragraphs. Use the Word MCP image/file insertion tool if available; otherwise use .agents/skills/attach-files-to-docx/scripts/attach_to_docx.py. Verify word/media or word/embeddings in the DOCX ZIP before reporting success."
-              : "",
-            requestsPptxFileAttachments
-              ? "Apply the attach-files-to-pptx skill. Resolve absolute paths for both the PPTX and source file. Never add raw filenames or Markdown image syntax to slide text. Use the PowerPoint MCP image tool for images; otherwise use .agents/skills/attach-files-to-pptx/scripts/attach_to_pptx.py. Verify ppt/media or ppt/embeddings in the PPTX ZIP before reporting success."
-              : "",
-            requestsXlsxFileAttachments
-              ? "Apply the attach-files-to-xlsx skill. Resolve absolute paths for both the XLSX and source file. Never add raw filenames or Markdown image syntax to worksheet cells. For images, use Excel/openpyxl; otherwise use .agents/skills/attach-files-to-xlsx/scripts/attach_to_xlsx.py. Verify xl/media or xl/embeddings in the XLSX ZIP before reporting success."
+            officeWordImages.length > 0
+              ? `The app will embed ${officeWordImages.length} image${officeWordImages.length === 1 ? "" : "s"} provided for this document after the title and add a caption. Use the image context in the document body. Do not claim that Word documents cannot contain images or ask the user to insert the image manually.`
               : "",
             requestsResearchedImages
               ? "The user requests researched web images in the Word document. Use image_search to find relevant image results before creating the document; the app will download and embed up to three results with captions. Do not put Markdown image syntax, placeholder filenames, or external image links in the document body."
@@ -1637,7 +1602,7 @@ async function runParallelResearch(
     }
     signal.throwIfAborted();
     if (!assistant) {
-      throw new Error("Teller AI could not fit this request within the available credits.");
+      throw new Error("Cavix could not fit this request within the available credits.");
     }
 
     const toolCallValidation = validateModelToolCalls(assistant.tool_calls, availableTools);
@@ -1680,12 +1645,12 @@ async function runParallelResearch(
         break;
       }
       if (isComposioDiscoveryTurn) continue;
-      reply = formatTellerAIReply(assistant);
+      reply = formatCavixReply(assistant);
       completed = true;
       break;
     }
     if (toolCallCount + toolCalls.length > MAX_TOOL_CALLS_PER_REQUEST) {
-      throw new Error("Grope reached the maximum number of tool calls for one request.");
+      throw new Error("Cavix reached the maximum number of tool calls for one request.");
     }
 
     toolMessages.push({
@@ -1697,7 +1662,7 @@ async function runParallelResearch(
       signal.throwIfAborted();
       const parsedArguments = toolCallValidation.argumentsById.get(toolCall.id);
       if (!parsedArguments) {
-        throw new Error("Teller AI returned tool arguments that were not validated.");
+        throw new Error("Cavix returned tool arguments that were not validated.");
       }
       if (
         toolCall.function.name === "EXCEL_CREATE_WORKBOOK" ||
@@ -1808,7 +1773,7 @@ async function runParallelResearch(
         if (outputFormats.length !== formats.length) {
           throw new OfficeWordError("Choose DOCX, PDF, or both as the output format.");
         }
-        if (requestsImagesInDocument(latestUserContent) && documentImages.length === 0) {
+        if (requestsImagesInDocument(latestUserContent) && officeWordImages.length === 0) {
           throw new OfficeWordError(
             requestsResearchedImages
               ? "No researched image was retrieved for the document. Please try again with a more specific image subject."
@@ -1829,9 +1794,9 @@ async function runParallelResearch(
             ? "edit_document"
             : "create_document",
           arguments: arguments_,
-          ...(documentImages.length
+          ...(officeWordImages.length
             ? {
-                images: documentImages.map((image) => ({
+                images: officeWordImages.map((image) => ({
                   contentType: image.contentType,
                   dataBase64: image.data.toString("base64"),
                   ...(image.caption ? { caption: image.caption } : {}),
@@ -1873,7 +1838,7 @@ async function runParallelResearch(
           title.length > 160 ||
           !Array.isArray(slides) ||
           slides.length < 1 ||
-          slides.length > 30 - documentImages.length ||
+          slides.length > 30 ||
           slides.some((slide) => (
             !isRecord(slide) ||
             typeof slide.title !== "string" ||
@@ -1908,15 +1873,6 @@ async function runParallelResearch(
           provider: "powerpoint",
           toolName: isEdit ? "edit_presentation" : "create_presentation",
           arguments: arguments_,
-          ...(documentImages.length
-            ? {
-                images: documentImages.map((image) => ({
-                  contentType: image.contentType,
-                  dataBase64: image.data.toString("base64"),
-                  ...(image.caption ? { caption: image.caption } : {}),
-                })),
-              }
-            : {}),
           historyId,
           persistFileHistory: persistGeneratedFiles,
         };
@@ -2062,7 +2018,7 @@ async function runParallelResearch(
               !/^[A-Z0-9_]+$/.test(item.tool_slug) ||
               !isRecord(item.arguments)
             ) {
-              throw new Error("Teller AI returned an invalid Composio action batch.");
+              throw new Error("Cavix returned an invalid Composio action batch.");
             }
             if (!discoveredComposioTools.has(item.tool_slug)) {
               throw new Error("Composio actions must use tools returned by search.");
@@ -2184,7 +2140,7 @@ async function runParallelResearch(
       }
 
       const toolName = mapOpenAIToolNameToParallelTool(toolCall.function.name);
-      if (!toolName) throw new Error("Teller AI requested an unsupported Parallel action.");
+      if (!toolName) throw new Error("Cavix requested an unsupported Parallel action.");
       const toolArguments = { ...parsedArguments };
       if (toolName === "image_search" && !process.env.PARALLEL_API_KEY) {
         toolArguments.mode = "fast";
@@ -2216,7 +2172,7 @@ async function runParallelResearch(
         imageSearchResults.push(...searchedImages);
         if (officeWordRequested && requestsResearchedImages) {
           for (const image of searchedImages) {
-            if (documentImages.length >= 3) break;
+            if (officeWordImages.length >= 3) break;
             let imageData: Buffer;
             if (image.mediaId && userId) {
               const cachedImage = await getUserChatMedia(userId, image.mediaId);
@@ -2232,7 +2188,7 @@ async function runParallelResearch(
             } else {
               imageData = await downloadAndNormalizeSearchedImage(image.imageUrl, signal);
             }
-            documentImages.push({
+            officeWordImages.push({
               data: imageData,
               contentType: "image/jpeg",
               caption: image.title.slice(0, 300),
@@ -2249,10 +2205,10 @@ async function runParallelResearch(
     }
   }
   if (!completed) {
-    throw new Error("Grope reached the maximum number of tool steps for one request.");
+    throw new Error("Cavix reached the maximum number of tool steps for one request.");
   }
   if (reply === null) {
-    throw new Error("Teller AI could not fit this request within the available credits.");
+    throw new Error("Cavix could not fit this request within the available credits.");
   }
   const recovered = await recoverErrorResponse(reply, toolMessages);
   const translatedReply = translateComposioToolCommands(recovered.reply, new Set([
@@ -2273,8 +2229,8 @@ async function runParallelResearch(
 }
 
 function getChatStreamErrorMessage(error: unknown) {
-  if (!hasCloudflareChatProvider()) {
-    return "The primary Teller agent is unavailable because the Cloudflare AI credentials are missing.";
+  if (!process.env.NVIDIA_API_KEY) {
+    return "The primary Cavix agent is unavailable because the server is missing NVIDIA_API_KEY.";
   }
   if (error instanceof PowerPointMcpError) {
     return "The PowerPoint presentation could not be read or processed. Check the PowerPoint MCP configuration and try again.";
@@ -2295,7 +2251,7 @@ function getChatStreamErrorMessage(error: unknown) {
   }
   if (getAffordableOutputTokens(error) !== null ||
     (error instanceof Error && /"code"\s*:\s*402/.test(error.message))) {
-    return "Teller AI could not complete the request. Please try again shortly.";
+    return "Cavix could not complete the request. Please try again shortly.";
   }
   return "Something went wrong.";
 }
@@ -2313,8 +2269,6 @@ function createResearchResponse(
   historyId: string | null,
   persistGeneratedFiles: boolean,
   codeAgentAnomalyReport: Pick<AnomalyEvent, "id" | "title" | "findings"> | null = null,
-  codeGenerationMode = false,
-  attachedDocumentImage: OfficeWordImage | null = null,
 ) {
   const encoder = new TextEncoder();
   let clientDisconnected = false;
@@ -2340,13 +2294,10 @@ function createResearchResponse(
           (sites) => {
             send({ type: "sites", sites });
           },
-          () => send({ type: "planning" }),
           abortController.signal,
           historyId,
           persistGeneratedFiles,
           codeAgentAnomalyReport,
-          codeGenerationMode,
-          attachedDocumentImage,
         );
         if (result.pendingAction) {
           const usageCount = userId && userId !== LOCAL_TEST_USER_ID
@@ -2424,7 +2375,6 @@ export async function POST(req: Request) {
     const agentMode: ChatAgent = body.agent === "maps" || body.agent === "monday" || body.agent === "code"
       ? body.agent
       : "teller";
-    const codeGenerationMode = agentMode === "teller" && body.codeGenerationMode === true;
     let codeAgentAnomalyReport: Pick<AnomalyEvent, "id" | "title" | "findings"> | null = null;
     if (agentMode === "code") {
       if (!identity || !isAnomalyReviewer(identity.email, identity.email_verified)) {
@@ -2652,10 +2602,12 @@ export async function POST(req: Request) {
     if (hasImage && typeof latestMessage.content !== "string") {
       return NextResponse.json({ error: "Add a question about the uploaded image." }, { status: 400 });
     }
-    if (!hasCloudflareChatProvider()) {
+    if (hasImage
+      ? !process.env.NVIDIA_API_KEY
+      : !hasNvidiaChatProvider()) {
       return NextResponse.json(
         { error: hasImage
-          ? "Cloudflare image analysis is not configured on the server."
+          ? "NVIDIA image analysis is not configured on the server."
           : "Chat AI is not configured on the server." },
         { status: 503 },
       );
@@ -2707,7 +2659,7 @@ export async function POST(req: Request) {
       let maxTokens: number | undefined = thinkMode ? thinkOutputTokenLimit : undefined;
       for (let attempt = 0; attempt < 4; attempt += 1) {
         try {
-          reply = await callTellerAI(clarificationMessages, {
+          reply = await callCavix(clarificationMessages, {
             country,
             userName,
             userMemory,
@@ -2732,16 +2684,10 @@ export async function POST(req: Request) {
     } else if (
       inferDocumentIntent(latestContent) &&
       requestsImagesInDocument(latestContent) &&
-      (POWERPOINT_REQUEST_PATTERN.test(latestContent)
-        ? !isPowerPointMcpConfigured()
-        : !isOfficeWordConfigured() || excelMcpRequested)
+      (!isOfficeWordConfigured() || excelMcpRequested)
     ) {
       return NextResponse.json(
-        {
-          error: POWERPOINT_REQUEST_PATTERN.test(latestContent)
-            ? "Image-embedded presentations require the PowerPoint MCP integration to be configured and selected."
-            : "Image-embedded documents require the Office Word MCP integration to be configured and selected.",
-        },
+        { error: "Image-embedded documents require the Office Word MCP integration to be configured and selected." },
         { status: 503 },
       );
     } else if (
@@ -2752,51 +2698,52 @@ export async function POST(req: Request) {
       if (!imageDataUrl) {
         return NextResponse.json({ error: "The document image could not be prepared." }, { status: 400 });
       }
-      const imageDescription = typeof latestMessage.documentImageDescription === "string"
-        ? latestMessage.documentImageDescription.trim().slice(0, 2_000)
-        : "";
-      const preparedImage = parseImageDataUrl(imageDataUrl);
-      if (!preparedImage) {
+      try {
+        const imageDescription = await analyzeImageWithNvidia(
+          "Describe the visible image accurately for use in the requested document. Mention only details visible in the image and keep the description concise.",
+          imageDataUrl,
+          country,
+          userMemory,
+          thinkMode,
+          req.signal,
+          thinkOutputTokenLimit,
+        );
+        const documentMessages: ParallelChatMessage[] = messages.map((
+          message: Record<string, unknown>,
+          index: number,
+        ) => ({
+          ...message,
+          role: typeof message.role === "string" ? message.role : "user",
+          content: index === messages.length - 1
+            ? `${latestContent}\n\nImage description for the document: ${imageDescription}`
+            : typeof message.content === "string"
+              ? message.content
+              : null,
+          ...(index === messages.length - 1
+            ? { documentImageDescription: imageDescription }
+            : {}),
+        }));
+        return createResearchResponse(
+          documentMessages,
+          userId,
+          agentMode,
+          body.generatedImageHandled === true,
+          thinkMode,
+          thinkOutputTokenLimit,
+          country,
+          userName,
+          userMemory,
+          historyId,
+          persistGeneratedFiles,
+          codeAgentAnomalyReport,
+        );
+      } catch (error) {
+        console.error("Could not prepare image context for Word document:", error);
         return NextResponse.json(
-          { error: "The image could not be prepared for embedding." },
-          { status: 400 },
+          { error: "Could not prepare the image for this document." },
+          { status: 502 },
         );
       }
-      const documentMessages: ParallelChatMessage[] = messages.map((
-        message: Record<string, unknown>,
-        index: number,
-      ) => ({
-        ...message,
-        role: typeof message.role === "string" ? message.role : "user",
-        content: index === messages.length - 1
-          ? `${latestContent}${imageDescription ? `\n\nImage description for the document: ${imageDescription}` : ""}`
-          : typeof message.content === "string"
-            ? message.content
-            : null,
-        ...(index === messages.length - 1 && imageDescription
-          ? { documentImageDescription: imageDescription }
-          : {}),
-      }));
-      return createResearchResponse(
-        documentMessages,
-        userId,
-        agentMode,
-        body.generatedImageHandled === true,
-        thinkMode,
-        thinkOutputTokenLimit,
-        country,
-        userName,
-        userMemory,
-        historyId,
-        persistGeneratedFiles,
-        codeAgentAnomalyReport,
-        codeGenerationMode,
-        {
-          data: preparedImage.bytes,
-          contentType: preparedImage.mediaType,
-          ...(imageDescription ? { caption: imageDescription } : {}),
-        },
-      );
     } else if (hasImage) {
       if (!imageDataUrl) {
         return NextResponse.json({ error: "The image could not be prepared for analysis." }, { status: 400 });
@@ -2812,7 +2759,7 @@ export async function POST(req: Request) {
         const imageQuestion = recentContext
           ? `Conversation context:\n${recentContext}\n\nQuestion about the current image:\n${latestMessage.content}`
           : latestMessage.content;
-        reply = await analyzeImageWithCloudflare(
+        reply = await analyzeImageWithNvidia(
           imageQuestion,
           imageDataUrl,
           country,
@@ -2822,7 +2769,7 @@ export async function POST(req: Request) {
           thinkOutputTokenLimit,
         );
       } catch (error) {
-        console.error("Cloudflare image analysis error:", error);
+        console.error("NVIDIA image analysis error:", error);
         return NextResponse.json(
           { error: "Image analysis failed. Please try again." },
           { status: 502 },
@@ -2870,11 +2817,10 @@ export async function POST(req: Request) {
         historyId,
         persistGeneratedFiles,
         codeAgentAnomalyReport,
-        codeGenerationMode,
       );
     }
     if (reply === null) {
-      throw lastCreditError || new Error("Teller AI could not fit this request within the available credits.");
+      throw lastCreditError || new Error("Cavix could not fit this request within the available credits.");
     }
 
     const { reply: answer, choices } = isMapsAgent
@@ -2914,7 +2860,7 @@ export async function POST(req: Request) {
 
     if (getAffordableOutputTokens(error) !== null || (error instanceof Error && /"code"\s*:\s*402/.test(error.message))) {
       return NextResponse.json(
-        { error: "Teller AI could not complete the request. Please try again shortly." },
+        { error: "Cavix could not complete the request. Please try again shortly." },
         { status: 503 },
       );
     }

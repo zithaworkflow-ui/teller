@@ -4,7 +4,7 @@ const serverUrl = process.env.CAP_SERVER_URL;
 
 const config: CapacitorConfig = {
   appId: "com.teller.ai",
-  appName: "Grope",
+  appName: "Cavix",
   webDir: "public",
   ...(serverUrl
     ? {

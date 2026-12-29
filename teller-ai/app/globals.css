@@ -60,15 +60,23 @@ body {
   flex: none;
   place-items: center;
   overflow: hidden;
-  border-radius: 22%;
-  background: radial-gradient(circle at 50% 45%, rgb(255 255 255 / 5%), transparent 62%);
-  box-shadow: inset 0 0 48px rgb(255 255 255 / 2%);
+  border: 1px solid rgb(186 230 253 / 20%);
+  border-radius: 18%;
+  background:
+    radial-gradient(circle at 50% 42%, rgb(56 189 248 / 12%), transparent 58%),
+    linear-gradient(145deg, rgb(255 255 255 / 8%), rgb(255 255 255 / 2%));
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 12%),
+    inset 0 0 48px rgb(56 189 248 / 5%),
+    0 20px 60px rgb(0 0 0 / 18%);
+  -webkit-backdrop-filter: blur(24px);
+  backdrop-filter: blur(24px);
 }
 
 .image-generation-progress {
   display: block;
   margin-top: 0.5rem;
-  color: rgb(212 212 212 / 78%);
+  color: rgb(224 242 254 / 78%);
   font-size: 0.875rem;
   font-variant-numeric: tabular-nums;
   text-align: right;
@@ -84,20 +92,17 @@ body {
 }
 
 .image-generation-screen__dot {
-  width: 0.26rem;
+  width: 0.24rem;
   aspect-ratio: 1;
   border-radius: 50%;
-  background: #d4d4d4;
-  box-shadow: 0 0 9px rgb(255 255 255 / 18%);
+  background: #7dd3fc;
+  box-shadow: 0 0 9px rgb(125 211 252 / 45%);
   opacity: 0.14;
   animation: image-generation-dot-render 1.6s ease-in-out infinite;
 }
 
 @keyframes image-generation-dot-render {
-  50% {
-    opacity: 1;
-    transform: scale(1.35);
-  }
+  50% { opacity: 1; }
 }
 
 .research-favicon {
@@ -206,11 +211,10 @@ body {
   min-width: 8.5rem;
   align-items: center;
   overflow: hidden;
-  color: #ffffff;
+  color: rgb(186 230 253);
   font-size: 0.75rem;
   font-weight: 500;
   line-height: 1.25rem;
-  text-shadow: 0 0 12px rgb(255 255 255 / 80%), 0 0 24px rgb(255 255 255 / 55%);
 }
 
 .agent-thinking-task {

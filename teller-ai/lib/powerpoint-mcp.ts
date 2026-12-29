@@ -2,14 +2,11 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import sharp from "sharp";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
 const MAX_POWERPOINT_BYTES = 4 * 1024 * 1024;
 const MAX_POWERPOINT_CHARS = 24_000;
-const MAX_POWERPOINT_IMAGES = 3;
-const MAX_POWERPOINT_IMAGE_BYTES = 3 * 1024 * 1024;
 const POWERPOINT_CONTENT_TYPE =
   "application/vnd.openxmlformats-officedocument.presentationml.presentation";
 const SERVER_BOOTSTRAP = [
@@ -29,12 +26,6 @@ export type PowerPointFile = {
   filename: string;
   contentType: string;
   data: Buffer;
-};
-
-export type PowerPointImage = {
-  data: Buffer;
-  contentType: string;
-  caption?: string;
 };
 
 export class PowerPointMcpError extends Error {
@@ -74,9 +65,9 @@ async function withPowerPointMcpClient<T>(
   operation: (client: Client, workspace: string) => Promise<T>,
   signal?: AbortSignal,
 ) {
-  const workspace = await mkdtemp(join(tmpdir(), "teller-powerpoint-"));
+  const workspace = await mkdtemp(join(tmpdir(), "cavix-powerpoint-"));
   const transport = createTransport(workspace);
-  const client = new Client({ name: "teller-ai", version: "0.1.0" });
+  const client = new Client({ name: "cavix", version: "0.1.0" });
   let connected = false;
   try {
     await client.connect(transport, { signal, timeout: 30_000 });
@@ -262,27 +253,14 @@ export async function readPowerPointPresentation(data: Buffer, signal?: AbortSig
 export async function createPowerPointPresentation(
   titleInput: string,
   slidesInput: unknown,
-  images: PowerPointImage[] = [],
   signal?: AbortSignal,
 ): Promise<PowerPointFile> {
   const title = titleInput.trim().slice(0, 160);
   const slides = parseSlides(slidesInput);
-  if (
-    !title ||
-    images.length > MAX_POWERPOINT_IMAGES ||
-    slides.length + images.length > 30 ||
-    images.some((image) => (
-      !Buffer.isBuffer(image.data) ||
-      image.data.length === 0 ||
-      image.data.length > MAX_POWERPOINT_IMAGE_BYTES ||
-      !["image/jpeg", "image/png", "image/webp"].includes(image.contentType)
-    ))
-  ) {
-    throw new PowerPointMcpError("The presentation title, slide count, or attached image is invalid.");
-  }
+  if (!title) throw new PowerPointMcpError("A presentation title is required.");
 
   return withPowerPointMcpClient(async (client, workspace) => {
-    const presentationId = `teller-${randomUUID()}`;
+    const presentationId = `cavix-${randomUUID()}`;
     await callPowerPointTool(
       client,
       "create_presentation",
@@ -329,60 +307,6 @@ export async function createPowerPointPresentation(
           signal,
         );
       }
-    }
-
-    for (const [imageIndex, image] of images.entries()) {
-      signal?.throwIfAborted();
-      const imageName = `${randomUUID()}.jpg`;
-      const imagePath = join(workspace, imageName);
-      const jpeg = await sharp(image.data)
-        .rotate()
-        .resize({ width: 1600, height: 1600, fit: "inside", withoutEnlargement: true })
-        .jpeg({ quality: 82 })
-        .toBuffer();
-      await writeFile(imagePath, jpeg, { mode: 0o600, flag: "wx" });
-      const metadata = await sharp(jpeg).metadata();
-      if (!metadata.width || !metadata.height) {
-        throw new PowerPointMcpError("The attached presentation image could not be decoded.");
-      }
-
-      const maxImageWidth = 11.6;
-      const maxImageHeight = 5.2;
-      const scale = Math.min(
-        maxImageWidth / metadata.width,
-        maxImageHeight / metadata.height,
-      );
-      const width = metadata.width * scale;
-      const height = metadata.height * scale;
-      const slideIndex = slides.length + imageIndex;
-      await callPowerPointTool(
-        client,
-        "add_slide",
-        {
-          layout_index: 1,
-          title: image.caption?.trim().slice(0, 120) || "Attached image",
-          presentation_id: presentationId,
-        },
-        "add an image slide",
-        signal,
-      );
-      await callPowerPointTool(
-        client,
-        "manage_image",
-        {
-          slide_index: slideIndex,
-          operation: "add",
-          image_source: imagePath,
-          source_type: "file",
-          left: (13.333 - width) / 2,
-          top: 1.5 + (5.2 - height) / 2,
-          width,
-          height,
-          presentation_id: presentationId,
-        },
-        "embed the attached image",
-        signal,
-      );
     }
 
     const filePath = join(workspace, "presentation.pptx");

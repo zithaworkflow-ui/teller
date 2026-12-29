@@ -13,37 +13,6 @@ export function requestsImagesInDocument(prompt: string) {
     /\b(?:images?|pictures?|photos?|illustrations?|visuals?)\b[\s\S]{0,80}\b(?:in|inside|into|within|to)\b[\s\S]{0,80}\b(?:documents?|reports?|proposals?|brochures?|presentations?|(?:microsoft|office)\s+word|ms\s*word|msword)\b/i.test(prompt);
 }
 
-export function requestsFileAttachmentsInDocument(prompt: string) {
-  return /\b(?:attach|embed|insert|include|add|append|annex)\b[\s\S]{0,100}\b(?:file|files|document|attachment|annex|reference|enclosure|media|image|picture|photo)\b/i.test(prompt) &&
-    /\b(?:docx|pdf|markdown|md|word|report|proposal|document)\b/i.test(prompt);
-}
-
-export function requestsFilesForDocx(prompt: string) {
-  return /\b(?:docx|microsoft word|ms word|word document)\b/i.test(prompt) &&
-    /\b(?:attach|embed|insert|include|add|append|annex|chart|screenshot|pdf|reference file)\b/i.test(prompt);
-}
-
-export function requestsFilesForPptx(prompt: string) {
-  return /\b(?:pptx|powerpoint|presentation|slide deck)\b/i.test(prompt) &&
-    /\b(?:attach|embed|insert|include|add|append|annex|chart|screenshot|pdf|reference file)\b/i.test(prompt);
-}
-
-export function requestsFilesForXlsx(prompt: string) {
-  return /\b(?:xlsx|excel|spreadsheet|workbook)\b/i.test(prompt) &&
-    /\b(?:attach|embed|insert|include|add|append|annex|chart|screenshot|pdf|reference file)\b/i.test(prompt);
-}
-
-export function getDocumentAttachmentFormat(filename: string) {
-  const extension = filename.trim().toLowerCase().match(/\.([^.]+)$/)?.[1] || "";
-  if (["jpg", "jpeg", "png", "webp", "gif", "bmp", "svg"].includes(extension)) {
-    return "image";
-  }
-  if (["doc", "docx", "pdf", "xls", "xlsx", "ppt", "pptx", "txt", "csv", "zip"].includes(extension)) {
-    return "file";
-  }
-  return "other";
-}
-
 export function requestsResearchedImagesInDocument(prompt: string) {
   const image = /\b(?:images?|pictures?|photos?|illustrations?|visuals?)\b/i;
   const researchSource = /\b(?:research(?:ed)?|search(?:ed)?|find|look\s+up|browse|web|online|internet)\b/i;

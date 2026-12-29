@@ -1,9 +1,8 @@
 import OpenAI from "openai";
 import { codeGenerationTools } from "@/lib/code-generation-tools";
 import { formatCodingSkills, selectCodingSkills } from "@/lib/coding-skills";
-import type { CodeProjectVerification } from "@/lib/code-generation-types";
 import { buildE2BToolchainCommand, createE2BSandbox } from "@/lib/e2b-sandbox";
-import { getCloudflareAIConfig } from "@/lib/cloudflare-ai";
+import { getNvidiaChatConfig } from "@/lib/nvidia-ai";
 
 const PROJECT_DIRECTORY = "/home/user/project";
 const MAX_FILE_COUNT = 100;
@@ -19,17 +18,7 @@ const ALLOWED_COMMANDS = new Set([
   "npm run lint",
   "npm run typecheck",
   "npx tsc --noEmit",
-  "python3 -m pip install build123d",
-  "python3 -m compileall .",
 ]);
-
-function isApprovedTerminalCommand(command: string) {
-  if (ALLOWED_COMMANDS.has(command)) return true;
-  return /^python3 [A-Za-z0-9._/-]+\.py$/.test(command) &&
-    !command.startsWith("python3 /") &&
-    !command.includes("..") &&
-    !command.includes("//");
-}
 
 type GeneratedFile = { path: string; content: string };
 
@@ -103,15 +92,6 @@ export function isStaticHtmlProject(filePaths: Set<string>) {
     );
 }
 
-export function isParametricCadProject(filePaths: Set<string>) {
-  return [...filePaths].some((filePath) =>
-    /\.(?:py)$/i.test(filePath) &&
-    /(?:^|\/)(?:bracket|mount|gear|housing|shaft|flange|plate|assembly|cad|model|part|step)[^/]*\.py$/i.test(filePath),
-  ) || [...filePaths].some((filePath) =>
-    /\.(?:step|stp|stl|3mf|glb|dxf)$/i.test(filePath),
-  );
-}
-
 export function canAutoPackageProject(
   filePaths: Set<string>,
   testsPassed: boolean,
@@ -119,38 +99,8 @@ export function canAutoPackageProject(
 ) {
   return filePaths.size > 0 && (
     isStaticHtmlProject(filePaths) ||
-    (isParametricCadProject(filePaths) && buildOrTypecheckPassed) ||
     (testsPassed && buildOrTypecheckPassed)
   );
-}
-
-export function getProjectVerification(
-  filePaths: Set<string>,
-  checkResults: ReadonlyMap<string, boolean>,
-): CodeProjectVerification {
-  if (isStaticHtmlProject(filePaths)) {
-    return { kind: "static", checks: [] };
-  }
-  if (isParametricCadProject(filePaths)) {
-    return {
-      kind: "parametric-cad",
-      checks: [...checkResults].filter(([, passed]) => passed).map(([command]) => command),
-    };
-  }
-  const checks = [...checkResults]
-    .filter(([command, passed]) => command !== "npm install" && passed)
-    .map(([command]) => command);
-  if (
-    !checks.includes("npm test") ||
-    !checks.some((command) => (
-      command === "npm run build" ||
-      command === "npm run typecheck" ||
-      command === "npx tsc --noEmit"
-    ))
-  ) {
-    throw new Error("Project verification is incomplete; the archive cannot be packaged.");
-  }
-  return { kind: "application", checks };
 }
 
 export function buildE2BArchiveCommand(staticProject: boolean) {
@@ -183,11 +133,11 @@ export async function generateCodeProject(
   sourceCode: string | null,
   signal: AbortSignal,
 ) {
-  const cloudflareConfig = getCloudflareAIConfig();
+  const nvidiaConfig = getNvidiaChatConfig();
   const codingSkills = formatCodingSkills(selectCodingSkills(prompt, sourceCode));
   const openai = new OpenAI({
-    apiKey: cloudflareConfig.apiToken,
-    baseURL: `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(cloudflareConfig.accountId)}/ai/v1`,
+    apiKey: nvidiaConfig.apiKey,
+    baseURL: process.env.NVIDIA_OPENAI_BASE_URL?.trim() || "https://integrate.api.nvidia.com/v1",
     timeout: 240_000,
     maxRetries: 1,
   });
@@ -222,8 +172,6 @@ export async function generateCodeProject(
           "Create a complete, modular project for the user's request using write_files. Include every source file, page, style, script, static asset, config, and documentation file required by the requested project; ensure imports and links refer only to files included in the archive.",
           "For projects that use an application toolchain, use run_terminal only with its approved commands. Install dependencies, write meaningful unit tests, run npm test, and run a production build or typecheck successfully.",
           "Fix failures by editing project files and rerunning the required checks.",
-          "For parametric CAD projects, use build123d/Python and millimetres with +Z up. Preserve named parameters and model modules, inspect exact dimensions and bounds, and export STEP files plus any requested STL/3MF/GLB formats. Do not report a model as verified until its script runs and its geometry checks pass.",
-          "For parametric CAD projects, do not force npm test or npm build checks unless the project also contains a real application toolchain.",
           "For projects that use an application toolchain, only call package_zip after npm test and either npm run build or a typecheck command have both succeeded.",
           "For a simple static HTML page or browser game, create a root index.html and include every requested page, stylesheet, script, asset, README, and deploy metadata. Keep it browser-ready. Do not create package.json or run npm commands just for a static project; static-only projects can be packaged without tests or a build.",
           "Projects containing package.json or non-static runtime source still require npm test and a successful build or typecheck before packaging.",
@@ -247,8 +195,6 @@ export async function generateCodeProject(
     let projectName = "";
     let testsPassed = false;
     let buildOrTypecheckPassed = false;
-    const checkResults = new Map<string, boolean>();
-    let verification: CodeProjectVerification | null = null;
     const generatedFilePaths = new Set<string>();
     let finalMessage = "";
     const createArchive = async (): Promise<{ error: string } | { bytes: Uint8Array }> => {
@@ -271,7 +217,7 @@ export async function generateCodeProject(
     for (let turn = 0; turn < MAX_TURNS; turn += 1) {
       signal.throwIfAborted();
       const response = await openai.chat.completions.create({
-        model: process.env.CLOUDFLARE_CODE_MODEL?.trim() || cloudflareConfig.model,
+        model: process.env.NVIDIA_CODE_MODEL?.trim() || nvidiaConfig.model,
         messages,
         tools: codeGenerationTools,
         tool_choice: "auto",
@@ -279,7 +225,7 @@ export async function generateCodeProject(
         max_tokens: 8_192,
       }, { signal });
       const assistantMessage = response.choices[0]?.message;
-      if (!assistantMessage) throw new Error("Cloudflare returned an empty code-generation response.");
+      if (!assistantMessage) throw new Error("NVIDIA returned an empty code-generation response.");
       messages.push(assistantMessage);
 
       if (!assistantMessage.tool_calls?.length) {
@@ -308,18 +254,16 @@ export async function generateCodeProject(
             }
             testsPassed = false;
             buildOrTypecheckPassed = false;
-            checkResults.clear();
             result = `Successfully wrote ${files.length} project files.`;
           }
         } else if (toolCall.function.name === "run_terminal") {
           const command = args.command;
-          if (typeof command !== "string" || !isApprovedTerminalCommand(command)) {
-            result = "Command rejected. Use an approved npm command or an approved Python/build123d command.";
+          if (typeof command !== "string" || !ALLOWED_COMMANDS.has(command)) {
+            result = "Command rejected. Use only one of the approved npm install, test, lint, typecheck, or build commands.";
           } else {
             if (command === "npm install") {
               testsPassed = false;
               buildOrTypecheckPassed = false;
-              checkResults.clear();
             }
             const process = await sandbox.commands.run(command, {
               cwd: PROJECT_DIRECTORY,
@@ -327,22 +271,11 @@ export async function generateCodeProject(
               signal,
             });
             const succeeded = process.exitCode === 0;
-            if (
-              command === "npm test" ||
-              command === "npm run build" ||
-              command === "npm run lint" ||
-              command === "npm run typecheck" ||
-              command === "npx tsc --noEmit" ||
-              command === "python3 -m compileall ." ||
-              /^python3 [A-Za-z0-9._/-]+\.py$/.test(command)
-            ) checkResults.set(command, succeeded);
             if (command === "npm test") testsPassed = succeeded;
             if (
               command === "npm run build" ||
               command === "npm run typecheck" ||
-              command === "npx tsc --noEmit" ||
-              command === "python3 -m compileall ." ||
-              /^python3 [A-Za-z0-9._/-]+\.py$/.test(command)
+              command === "npx tsc --noEmit"
             ) buildOrTypecheckPassed = succeeded;
             result = JSON.stringify({
               exitCode: process.exitCode,
@@ -358,15 +291,9 @@ export async function generateCodeProject(
             result = "Package the project in a separate tool call after all other work is complete.";
           } else if (
             !isStaticHtmlProject(generatedFilePaths) &&
-            (
-              isParametricCadProject(generatedFilePaths)
-                ? !buildOrTypecheckPassed
-                : (!testsPassed || !buildOrTypecheckPassed)
-            )
+            (!testsPassed || !buildOrTypecheckPassed)
           ) {
-            result = isParametricCadProject(generatedFilePaths)
-              ? "Packaging is blocked until a Python model or CAD build check passes."
-              : "Packaging is blocked until npm test and a build or typecheck both pass.";
+            result = "Packaging is blocked until npm test and a build or typecheck both pass.";
           } else {
             const archive = await createArchive();
             if ("error" in archive) {
@@ -380,7 +307,6 @@ export async function generateCodeProject(
             }
             archiveBytes = archive.bytes;
             projectName = safeProjectName;
-            verification = getProjectVerification(generatedFilePaths, checkResults);
             result = "The verified project was packaged successfully.";
           }
         } else {
@@ -428,7 +354,6 @@ export async function generateCodeProject(
       const archive = await createArchive();
       if ("error" in archive) throw new Error(archive.error);
       archiveBytes = archive.bytes;
-      verification = getProjectVerification(generatedFilePaths, checkResults);
       if (!finalMessage.trim()) {
         finalMessage = "Your project is ready to download.";
       } else {
@@ -436,10 +361,10 @@ export async function generateCodeProject(
       }
     }
 
-    if (!archiveBytes || !verification) {
+    if (!archiveBytes) {
       throw new Error("The project was not packaged after verification. Please try the request again.");
     }
-    return { archiveBytes, projectName, message: finalMessage, verification };
+    return { archiveBytes, projectName, message: finalMessage };
   } finally {
     try {
       await sandbox.kill();

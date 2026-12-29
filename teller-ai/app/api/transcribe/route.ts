@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
 import { getAuthenticatedUserId } from "@/lib/auth0-auth";
-import { callCloudflareModel, getCloudflareAIConfig } from "@/lib/cloudflare-ai";
-import { CLOUDFLARE_DEFAULT_TRANSCRIPTION_MODEL } from "@/lib/cloudflare-ai";
+import { getNvidiaAIConfig } from "@/lib/nvidia-ai";
 
 export const runtime = "nodejs";
 
 const MAX_AUDIO_BYTES = 20 * 1024 * 1024;
+const TRANSCRIPTION_MAX_TOKENS = Number.parseInt(process.env.TRANSCRIPTION_MAX_TOKENS || "1024", 10);
 
 function detectAudioFormat(audio: File, bytes: Buffer) {
   const mimeType = audio.type.split(";")[0].trim().toLowerCase();
@@ -38,11 +38,10 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Sign in to use voice input." }, { status: 401 });
   }
 
-  try {
-    getCloudflareAIConfig();
-  } catch {
+  if (!process.env.NVIDIA_API_KEY) {
     return NextResponse.json({ error: "Voice transcription is not configured." }, { status: 503 });
   }
+  const nvidiaConfig = getNvidiaAIConfig();
 
   let audio: FormDataEntryValue | null;
   try {
@@ -68,19 +67,57 @@ export async function POST(request: Request) {
 
   const audioFormat = detectAudioFormat(audio, audioBytes);
   if (!audioFormat) {
-    return NextResponse.json({ error: "Cloudflare transcription supports WAV and MP3 audio." }, { status: 415 });
+    return NextResponse.json({ error: "NVIDIA transcription supports WAV and MP3 audio." }, { status: 415 });
   }
 
   try {
     const audioBase64 = audioBytes.toString("base64");
-    const result = await callCloudflareModel<{ text?: string }>({
-      audio: audioBase64,
-      task: "transcribe",
-      language: "en",
-    }, process.env.CLOUDFLARE_TRANSCRIPTION_MODEL?.trim() ||
-      CLOUDFLARE_DEFAULT_TRANSCRIPTION_MODEL);
+    const response = await fetch(nvidiaConfig.apiBaseUrl, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${nvidiaConfig.apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model: nvidiaConfig.model,
+        max_tokens: Number.isInteger(TRANSCRIPTION_MAX_TOKENS) && TRANSCRIPTION_MAX_TOKENS > 0
+          ? TRANSCRIPTION_MAX_TOKENS
+          : 1024,
+        messages: [
+          {
+            role: "user",
+            content: [
+              {
+                type: "audio_url",
+                audio_url: { url: `data:audio/${audioFormat};base64,${audioBase64}` },
+              },
+              {
+                type: "text",
+                text: "Transcribe this speech into clean, readable text. Add punctuation, remove filler words and false starts, and return only the transcription.",
+              },
+            ],
+          },
+        ],
+        temperature: 0.2,
+        top_k: 1,
+        chat_template_kwargs: { enable_thinking: false },
+      }),
+    });
 
-    const transcription = result.text;
+    const result = await response.json();
+    if (!response.ok) {
+      const providerError = typeof result.error?.message === "string" ? result.error.message : "";
+      console.error("NVIDIA transcription error:", providerError || response.status);
+      if (/more credits|can only afford/i.test(providerError)) {
+        return NextResponse.json(
+          { error: "NVIDIA could not process this recording. Try a shorter recording and try again." },
+          { status: 402 },
+        );
+      }
+      return NextResponse.json({ error: "Transcription failed. Please try again." }, { status: 502 });
+    }
+
+    const transcription = result.choices?.[0]?.message?.content;
     if (typeof transcription !== "string" || !transcription.trim()) {
       return NextResponse.json({ error: "No speech was detected. Try speaking again." }, { status: 422 });
     }

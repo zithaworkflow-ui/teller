@@ -3,11 +3,8 @@ import { describe, it } from "node:test";
 import {
   buildE2BArchiveCommand,
   canAutoPackageProject,
-  getProjectVerification,
   isStaticHtmlProject,
-  isParametricCadProject,
 } from "./code-generation-runner";
-import { selectCodingSkills } from "./coding-skills";
 
 function getArchiveScript(command: string) {
   const encodedScript = command.match(/base64\.b64decode\('([A-Za-z0-9+/=]+)'\)/)?.[1];
@@ -48,27 +45,6 @@ describe("canAutoPackageProject", () => {
     assert.equal(canAutoPackageProject(new Set(["index.html", "styles.css"]), false, false), true);
   });
 
-  describe("parametric CAD project integration", () => {
-    it("detects CAD prompts and adds parametric modeling guidance", () => {
-      const skills = selectCodingSkills(
-        "Create a parametric mounting bracket and export STEP and STL files",
-        null,
-      );
-      assert.ok(skills.some((skill) => skill.id === "parametric-cad"));
-    });
-
-    it("recognizes generated CAD source and exports", () => {
-      assert.equal(isParametricCadProject(new Set(["src/bracket.py"])), true);
-      assert.equal(isParametricCadProject(new Set(["exports/bracket.step", "README.md"])), true);
-      assert.equal(isParametricCadProject(new Set(["src/app.ts", "package.json"])), false);
-    });
-
-    it("allows CAD projects to be packaged without npm verification", () => {
-      assert.equal(canAutoPackageProject(new Set(["src/bracket.py"]), false, true), true);
-      assert.equal(canAutoPackageProject(new Set(["src/bracket.py"]), false, false), false);
-    });
-  });
-
   it("requires both checks for application projects", () => {
     const files = new Set(["package.json", "src/main.ts"]);
     assert.equal(canAutoPackageProject(files, true, false), false);
@@ -78,43 +54,6 @@ describe("canAutoPackageProject", () => {
 
   it("does not package when no project files were recorded", () => {
     assert.equal(canAutoPackageProject(new Set(), true, true), false);
-  });
-});
-
-describe("getProjectVerification", () => {
-  it("reports the checks completed for application projects", () => {
-    assert.deepEqual(
-      getProjectVerification(
-        new Set(["package.json", "src/main.ts"]),
-        new Map([
-          ["npm test", true],
-          ["npm run build", false],
-          ["npm run typecheck", true],
-          ["npm run lint", true],
-        ]),
-      ),
-      {
-        kind: "application",
-        checks: ["npm test", "npm run typecheck", "npm run lint"],
-      },
-    );
-  });
-
-  it("marks static projects as not requiring npm checks", () => {
-    assert.deepEqual(
-      getProjectVerification(new Set(["index.html"]), new Map()),
-      { kind: "static", checks: [] },
-    );
-  });
-
-  it("rejects application projects with incomplete verification", () => {
-    assert.throws(
-      () => getProjectVerification(
-        new Set(["package.json"]),
-        new Map([["npm test", true]]),
-      ),
-      /verification is incomplete/i,
-    );
   });
 });
 

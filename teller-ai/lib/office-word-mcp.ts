@@ -70,9 +70,9 @@ async function withOfficeWordClient<T>(
   operation: (client: Client, workspace: string) => Promise<T>,
   signal?: AbortSignal,
 ) {
-  const workspace = await mkdtemp(join(tmpdir(), "teller-office-word-"));
+  const workspace = await mkdtemp(join(tmpdir(), "cavix-office-word-"));
   const transport = createOfficeWordTransport(workspace);
-  const client = new Client({ name: "teller-ai", version: "0.1.0" });
+  const client = new Client({ name: "cavix", version: "0.1.0" });
   let connected = false;
   try {
     await client.connect(transport, { signal, timeout: 30_000 });

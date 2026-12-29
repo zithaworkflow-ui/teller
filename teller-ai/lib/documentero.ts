@@ -85,7 +85,7 @@ async function withDocumenteroClient<T>(
   signal?: AbortSignal,
 ) {
   const transport = createDocumenteroTransport();
-  const client = new Client({ name: "teller-ai", version: "0.1.0" });
+  const client = new Client({ name: "cavix", version: "0.1.0" });
   let connected = false;
   try {
     await client.connect(transport, { signal, timeout: 30_000 });

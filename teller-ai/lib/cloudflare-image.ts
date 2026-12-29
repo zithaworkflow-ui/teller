@@ -1,7 +1,4 @@
 import sharp from "sharp";
-import { callCloudflareModel, getCloudflareAIConfig } from "@/lib/cloudflare-ai";
-import { formatUserMemoryPrompt } from "@/lib/user-memory";
-import { THINK_MODE_SYSTEM_PROMPT } from "@/lib/ai";
 
 const FLUX_IMAGE_GENERATION_MODEL = "@cf/black-forest-labs/flux-2-klein-4b";
 
@@ -87,12 +84,10 @@ function getImageMediaType(bytes: Buffer, contentType: string) {
 }
 
 export function isCloudflareImageGenerationConfigured() {
-  try {
-    getCloudflareAIConfig();
-    return true;
-  } catch {
-    return false;
-  }
+  return Boolean(
+    process.env.CLOUDFLARE_ACCOUNT_ID?.trim() &&
+    process.env.CLOUDFLARE_API_TOKEN?.trim(),
+  );
 }
 
 export async function prepareImageForAnalysis(imageBytes: Buffer) {
@@ -110,7 +105,11 @@ export async function generateImageWithCloudflare(
   referenceImage?: { bytes: Buffer; mediaType: string },
   signal?: AbortSignal,
 ) {
-  const { accountId, apiToken } = getCloudflareAIConfig();
+  const accountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim();
+  const apiToken = process.env.CLOUDFLARE_API_TOKEN?.trim();
+  if (!accountId || !apiToken) {
+    throw new Error("Image generation is not configured on the server.");
+  }
 
   const { width, height } = getImageDimensions(resolution);
   const normalizedPrompt = normalizePrompt(prompt);
@@ -192,43 +191,4 @@ export async function generateImageWithCloudflare(
     imageUrl: `data:${base64MediaType};base64,${imageBytes.toString("base64")}`,
     prompt: normalizedPrompt,
   };
-}
-
-export async function analyzeImageWithCloudflare(
-  prompt: string,
-  imageDataUrl: string,
-  country?: string,
-  userMemory: string[] = [],
-  thinkMode = false,
-  signal?: AbortSignal,
-  thinkOutputTokenLimit = thinkMode ? 4096 : 2048,
-) {
-  const result = await callCloudflareModel<{
-    choices?: Array<{ message?: { content?: string } }>;
-  }>({
-    messages: [
-      {
-        role: "system",
-        content: [
-          "You are Teller AI. Answer the user's request about the attached image accurately.",
-          "Describe visible details and distinguish observations from inferences.",
-          thinkMode ? THINK_MODE_SYSTEM_PROMPT : "",
-          country ? `The authenticated user's country is ${country}. Use this context when relevant.` : "",
-          formatUserMemoryPrompt(userMemory),
-        ].filter(Boolean).join("\n\n"),
-      },
-      {
-        role: "user",
-        content: [
-          { type: "text", text: prompt },
-          { type: "image_url", image_url: { url: imageDataUrl } },
-        ],
-      },
-    ],
-    max_tokens: thinkMode ? thinkOutputTokenLimit : 2048,
-  }, process.env.CLOUDFLARE_IMAGE_ANALYSIS_MODEL?.trim(), signal);
-
-  const answer = result.choices?.[0]?.message?.content?.trim();
-  if (!answer) throw new Error("Cloudflare returned no image-analysis answer.");
-  return answer;
 }

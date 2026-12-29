@@ -46,16 +46,15 @@ import {
   Volume2,
   VenetianMask,
   X,
+  Copy,
 } from "lucide-react";
 import katex from "katex";
 import "katex/dist/katex.min.css";
+import cavixEmblem from "../cavix.png";
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
-import { cleanTitleText, createFallbackTitle, isValidConversationTitle } from "@/lib/title-generation";
 import { encodeAudioChunksToWav } from "@/lib/recording-audio";
 import { getExplicitMemoryRequest } from "@/lib/user-memory";
 import { THINK_MODE_USAGE_COST } from "@/lib/plans";
-import { shouldAutomaticallyThink } from "@/lib/think-intent";
-import type { CodeProjectVerification } from "@/lib/code-generation-types";
 import {
   inferDocumentIntent,
   requestsImagesInDocument,
@@ -75,7 +74,7 @@ const PROMPT_SUGGESTIONS = [
   { action: "image", label: "Create or edit image", icon: ImagePlus },
   { action: "write", label: "Write or edit", icon: PenLine },
   { action: "search", label: "Search the web", icon: Search },
-  { action: "code", label: "Write code", icon: Code2 },
+  { action: "code", label: "Build a project", icon: Code2 },
 ] satisfies Array<{ action: PromptAction; label: string; icon: typeof ImagePlus }>;
 
 const IMAGE_PROMPT_TEMPLATES = [
@@ -152,9 +151,6 @@ type Message = {
   imageStoragePath?: string;
   imageReferenceDataUrl?: string;
   imageDescription?: string;
-  videoUrl?: string;
-  videoStoragePath?: string;
-  videoDescription?: string;
   codeAgentAnomalyId?: string;
   imageSearchResults?: SearchedImageResult[];
   file?: {
@@ -453,39 +449,8 @@ type ChatDocumentFile = {
   id?: string;
   fileName: string;
   contentType: string;
-  fileSize?: number;
   dataUrl?: string;
-  projectVerification?: CodeProjectVerification | null;
 };
-
-function parseProjectVerificationHeader(value: string | null): CodeProjectVerification | null {
-  if (value === null) return null;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(decodeURIComponent(value));
-  } catch {
-    throw new Error("Project verification details could not be read.");
-  }
-  if (parsed === null) return null;
-  if (typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error("Project verification details were invalid.");
-  }
-  const verification = parsed as Record<string, unknown>;
-  if (
-    (verification.kind !== "static" && verification.kind !== "application") ||
-    !Array.isArray(verification.checks) ||
-    !verification.checks.every((check): check is string => typeof check === "string")
-  ) {
-    throw new Error("Project verification details were invalid.");
-  }
-  return { kind: verification.kind, checks: verification.checks };
-}
-
-function formatFileSize(fileSize: number) {
-  return fileSize < 1024 * 1024
-    ? `${Math.max(1, Math.round(fileSize / 1024))} KB`
-    : `${(fileSize / 1024 / 1024).toFixed(1)} MB`;
-}
 
 function getOfficeDocumentBrand(file: ChatDocumentFile) {
   const fileName = file.fileName.toLowerCase();
@@ -527,9 +492,7 @@ function DocumentFileBadge({
   return (
     <div
       role="img"
-      className={`flex shrink-0 flex-col items-center justify-center gap-1 rounded-lg border ${
-        isZip ? "border-emerald-500/25 bg-emerald-950/30" : "border-neutral-700 bg-neutral-950"
-      } ${
+      className={`flex shrink-0 flex-col items-center justify-center gap-1 rounded-lg border border-neutral-700 bg-neutral-950 ${
         large ? "h-20 w-20" : "h-14 w-12"
       }`}
       aria-label={brand ? `Microsoft ${brand.name} ${brand.extension} file` : `${extension || "Document"} file`}
@@ -538,8 +501,8 @@ function DocumentFileBadge({
         <Image src={iconUrl} alt="" width={96} height={96} unoptimized className="h-full w-full object-contain" />
       ) : isZip ? (
         <>
-          <Archive size={large ? 56 : 40} className="text-emerald-300" aria-hidden="true" />
-          <span className="text-[9px] font-bold leading-none tracking-wide text-emerald-200">ZIP</span>
+          <Archive size={large ? 56 : 40} className="text-neutral-400" aria-hidden="true" />
+          <span className="text-[9px] font-bold leading-none tracking-wide text-neutral-300">ZIP</span>
         </>
       ) : (
         <>
@@ -565,107 +528,70 @@ function ChatDocumentCard({
   const isZip = file.fileName.toLowerCase().endsWith(".zip") || file.contentType === "application/zip";
 
   return (
-    <article className={isZip
-      ? "mb-3 flex w-full max-w-full flex-wrap items-start gap-4 rounded-2xl border border-emerald-500/20 bg-gradient-to-br from-neutral-900 via-neutral-900 to-emerald-950/30 p-4 text-neutral-200 shadow-xl shadow-emerald-950/20"
-      : `mb-3 ${compact ? "inline-flex w-fit" : "flex w-full"} max-w-full items-center gap-3 rounded-xl border border-neutral-700/80 bg-neutral-900/80 p-3 text-neutral-200 shadow-sm`
-    }>
-      <DocumentFileBadge file={file} large={isZip} />
+    <article className={`mb-3 ${compact ? "inline-flex w-fit" : "flex w-full"} max-w-full items-center gap-3 rounded-xl border border-neutral-700/80 bg-neutral-900/80 p-3 text-neutral-200 shadow-sm`}>
+      <DocumentFileBadge file={file} />
       <div className="min-w-0 flex-1">
-        {isZip && (
-          <div className="mb-1 flex flex-wrap items-center gap-2">
-            <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-emerald-200">
-              Generated project
-            </p>
-            {file.projectVerification?.kind === "application" && file.projectVerification.checks.length > 0 && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-200">
-                <Check size={11} aria-hidden="true" />
-                Verified
-              </span>
-            )}
-            {file.projectVerification?.kind === "static" && (
-              <span className="rounded-full bg-neutral-800 px-2 py-0.5 text-[10px] font-medium text-neutral-300">
-                Static project
-              </span>
-            )}
-          </div>
-        )}
         <p
-          className={`${compact && !isZip ? "max-w-[min(30rem,calc(100vw-14rem))]" : "max-w-full"} truncate text-sm font-medium text-neutral-100`}
+          className={`${compact ? "max-w-[min(30rem,calc(100vw-14rem))]" : "max-w-full"} truncate text-sm font-medium text-neutral-100`}
           title={file.fileName}
         >
           {file.fileName}
         </p>
         <p className="mt-1 text-xs text-neutral-400">
-          {brand
-            ? `Microsoft ${brand.name} document`
-            : isZip
-              ? `ZIP archive${file.fileSize ? ` · ${formatFileSize(file.fileSize)}` : ""}`
-              : "Document"}
+          {brand ? `Microsoft ${brand.name} document` : isZip ? "ZIP archive" : "Document"}
         </p>
       </div>
-      {isZip ? (
+      <div
+        className="relative shrink-0"
+        onBlur={(event) => {
+          if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) {
+            setIsDownloadMenuOpen(false);
+          }
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") setIsDownloadMenuOpen(false);
+        }}
+      >
         <button
           type="button"
-          onClick={onDownload}
-          aria-label={`Download project ZIP ${file.fileName}`}
-          className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-xs font-semibold text-neutral-950 transition hover:bg-neutral-200"
+          onClick={() => setIsDownloadMenuOpen((open) => !open)}
+          aria-label={`Download options for ${file.fileName}`}
+          aria-haspopup="menu"
+          aria-expanded={isDownloadMenuOpen}
+          className="inline-flex items-center gap-2 rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-2 text-xs font-medium text-neutral-100 transition hover:border-neutral-600 hover:bg-neutral-700"
         >
           <Download size={14} aria-hidden="true" />
-          Download ZIP
+          <span>Download</span>
+          <ChevronDown size={14} aria-hidden="true" />
         </button>
-      ) : (
-        <div
-          className="relative shrink-0"
-          onBlur={(event) => {
-            if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) {
-              setIsDownloadMenuOpen(false);
-            }
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") setIsDownloadMenuOpen(false);
-          }}
-        >
-          <button
-            type="button"
-            onClick={() => setIsDownloadMenuOpen((open) => !open)}
-            aria-label={`Download options for ${file.fileName}`}
-            aria-haspopup="menu"
-            aria-expanded={isDownloadMenuOpen}
-            className="inline-flex items-center gap-2 rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-2 text-xs font-medium text-neutral-100 transition hover:border-neutral-600 hover:bg-neutral-700"
+        {isDownloadMenuOpen && (
+          <div
+            role="menu"
+            aria-label={`Download ${file.fileName}`}
+            className="absolute right-0 top-full z-30 mt-1 min-w-40 rounded-lg border border-neutral-700 bg-neutral-900 p-1 shadow-xl"
           >
-            <Download size={14} aria-hidden="true" />
-            <span>Download</span>
-            <ChevronDown size={14} aria-hidden="true" />
-          </button>
-          {isDownloadMenuOpen && (
-            <div
-              role="menu"
-              aria-label={`Download ${file.fileName}`}
-              className="absolute right-0 top-full z-30 mt-1 min-w-40 rounded-lg border border-neutral-700 bg-neutral-900 p-1 shadow-xl"
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setIsDownloadMenuOpen(false);
+                onDownload();
+              }}
+              className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm text-neutral-200 transition hover:bg-neutral-800 hover:text-white"
             >
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setIsDownloadMenuOpen(false);
-                  onDownload();
-                }}
-                className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm text-neutral-200 transition hover:bg-neutral-800 hover:text-white"
-              >
-                <Download size={14} aria-hidden="true" />
-                Download file
-              </button>
-            </div>
-          )}
-        </div>
-      )}
+              <Download size={14} aria-hidden="true" />
+              Download file
+            </button>
+          </div>
+        )}
+      </div>
     </article>
   );
 }
 
 type Theme = "auto" | "dark" | "light";
 type VoiceReplySegment = { text: string; duration: number };
-function getTellerGreeting() {
+function getCavixGreeting() {
   return "Hello! What would you like me to help you accomplish?";
 }
 
@@ -750,8 +676,8 @@ function resizePromptInput(textarea: HTMLTextAreaElement | null) {
 function getModeGreeting(agent: AgentMode) {
   if (agent === "maps") return "Hi! I’m CyberMaps. What place or route would you like to explore?";
   if (agent === "monday") return "Hi! I’m your monday.com agent. What would you like to find or manage?";
-  if (agent === "code") return "Hi! I’m Code Fixer. What should I inspect or fix in the Grod repository?";
-  return getTellerGreeting();
+  if (agent === "code") return "Hi! I’m Code Fixer. What should I inspect or fix in the Cavix repository?";
+  return getCavixGreeting();
 }
 
 const IMAGE_ARTIFACT_PATTERN = /\b(?:pic|picture|image|photo|photograph|artwork|illustration|drawing|painting|logo|icon|avatar|poster|banner|wallpaper|diagram|graphic|thumbnail|cover art)\b/i;
@@ -780,15 +706,6 @@ function isExplicitImageGenerationRequest(prompt: string) {
     ((generationAction.test(prompt) && IMAGE_ARTIFACT_PATTERN.test(prompt)) ||
       asksToDrawSubject ||
       requestsVisual);
-}
-
-const VIDEO_ARTIFACT_PATTERN =
-  /\b(?:video|clip|movie|animation|motion clip|reel|cinematic|footage)\b/i;
-
-function isExplicitVideoGenerationRequest(prompt: string) {
-  if (/\b(?:how to|how do i|how can i|write|draft|improve|refine)\b/i.test(prompt)) return false;
-  return /\b(?:create|generate|make|produce|render|animate)\b/i.test(prompt) &&
-    VIDEO_ARTIFACT_PATTERN.test(prompt);
 }
 
 function extractVisualDetails(content: string) {
@@ -987,7 +904,7 @@ function getMarkdownTableAlignments(delimiterLine: string, columnCount: number) 
 function getImageDownloadFilename(imageUrl: string, index: number) {
   const mediaType = imageUrl.match(/^data:(image\/[a-z0-9.+-]+)/i)?.[1]?.toLowerCase();
   const extension = mediaType?.slice("image/".length) || "png";
-  return `grod-generated-${index + 1}.${extension === "jpeg" ? "jpg" : extension}`;
+  return `cavix-generated-${index + 1}.${extension === "jpeg" ? "jpg" : extension}`;
 }
 
 function getImageContentType(imageUrl: string) {
@@ -1122,7 +1039,6 @@ function isPendingAppAction(value: unknown): value is PendingAppAction {
 async function readResearchResponse(
   response: Response,
   onSites: (sites: string[]) => void,
-  onDecisionUsed: () => void,
 ): Promise<ChatResponsePayload> {
   const reader = response.body?.getReader();
   if (!reader) throw new Error("The research response stream is unavailable.");
@@ -1145,8 +1061,6 @@ async function readResearchResponse(
     const event = parsed as Record<string, unknown>;
     if (event.type === "sites" && Array.isArray(event.sites)) {
       onSites(event.sites.filter((site): site is string => typeof site === "string"));
-    } else if (event.type === "planning") {
-      onDecisionUsed();
     } else if (event.type === "complete") {
       if (typeof event.payload !== "object" || event.payload === null || Array.isArray(event.payload)) {
         throw new Error("The research response did not include a valid reply.");
@@ -1175,30 +1089,6 @@ async function readResearchResponse(
 
   if (!payload) throw new Error("The research response ended before the reply was ready.");
   return payload;
-}
-
-function CopyCodeButton({ onCopy }: { onCopy: () => void }) {
-  const [copied, setCopied] = useState(false);
-
-  useEffect(() => {
-    if (!copied) return;
-    const timeoutId = window.setTimeout(() => setCopied(false), 1400);
-    return () => window.clearTimeout(timeoutId);
-  }, [copied]);
-
-  return (
-    <button
-      type="button"
-      onClick={() => {
-        onCopy();
-        setCopied(true);
-      }}
-      className="select-none rounded bg-neutral-800 px-2 py-1 text-[11px] leading-4 text-neutral-200 hover:bg-neutral-700"
-      aria-label={copied ? "Code copied" : "Copy code"}
-    >
-      {copied ? "Copied" : "Copy"}
-    </button>
-  );
 }
 
 function FormattedMessage({
@@ -1345,7 +1235,17 @@ function FormattedMessage({
                   Create project ZIP
                 </button>
               )}
-              {showCodeCopy && <CopyCodeButton onCopy={() => onCopyCode(code)} />}
+              {showCodeCopy && (
+                <button
+                  type="button"
+                  onClick={() => onCopyCode(code)}
+                  className="select-none rounded bg-neutral-800 px-2 py-1 text-xl leading-none text-neutral-200 hover:bg-neutral-700"
+                  aria-label="Copy code"
+                  title="Copy code"
+                >
+                  ⧉
+                </button>
+              )}
             </div>
           </div>
           <pre className="max-h-64 overflow-auto p-2 text-[11px] leading-5 text-emerald-100"><code>{code}</code></pre>
@@ -1356,57 +1256,39 @@ function FormattedMessage({
   return output;
 }
 
-function ProgressiveResponse({
-  content,
-  children,
-}: {
-  content: string;
-  children: (visibleContent: string) => ReactNode;
-}) {
-  const measurementRef = useRef<HTMLDivElement | null>(null);
-  const [visibleContent, setVisibleContent] = useState("");
+function ProgressiveResponse({ content, children }: { content: string; children: ReactNode }) {
+  const responseRef = useRef<HTMLDivElement | null>(null);
+  const [visibleHeight, setVisibleHeight] = useState(0);
 
   useEffect(() => {
-    const measurement = measurementRef.current;
-    if (!measurement) return;
+    const response = responseRef.current;
+    if (!response) return;
 
-    const words = content.match(/\s*\S+\s*/g) ?? [];
-    if (!words.length) {
-      setVisibleContent(content);
-      return;
-    }
-
-    setVisibleContent("");
-    let revealedContent = "";
-    let revealedWords = 0;
-    const lineHeight = Number.parseFloat(window.getComputedStyle(measurement).lineHeight) || 28;
-    const previousDuration = Math.ceil(measurement.scrollHeight / (lineHeight * 2)) * 400;
-    const wordDelay = previousDuration / words.length;
+    setVisibleHeight(0);
+    let revealedHeight = 0;
+    const lineHeight = Number.parseFloat(window.getComputedStyle(response).lineHeight) || 28;
+    const fullHeight = response.scrollHeight;
     let timeoutId: number;
 
-    const revealNextWord = () => {
-      revealedContent += words[revealedWords];
-      revealedWords += 1;
-      setVisibleContent(revealedContent);
-      if (revealedWords < words.length) {
-        timeoutId = window.setTimeout(revealNextWord, wordDelay);
+    const revealNextLines = () => {
+      revealedHeight = Math.min(revealedHeight + lineHeight * 2, fullHeight);
+      setVisibleHeight(revealedHeight);
+      if (revealedHeight < fullHeight) {
+        timeoutId = window.setTimeout(revealNextLines, 400);
       }
     };
 
-    timeoutId = window.setTimeout(revealNextWord, wordDelay);
+    timeoutId = window.setTimeout(revealNextLines, 400);
     return () => window.clearTimeout(timeoutId);
   }, [content]);
 
   return (
-    <div className="relative leading-7">
-      <div
-        ref={measurementRef}
-        aria-hidden="true"
-        className="pointer-events-none invisible absolute left-0 top-0 w-full select-none"
-      >
-        {children(content)}
-      </div>
-      <div>{children(visibleContent)}</div>
+    <div
+      ref={responseRef}
+      className="overflow-hidden leading-7 transition-[max-height] duration-400 ease-out motion-reduce:transition-none"
+      style={{ maxHeight: `${visibleHeight}px` }}
+    >
+      {children}
     </div>
   );
 }
@@ -1426,7 +1308,6 @@ function NeutronStarLoader() {
 }
 
 type CodeGenerationStatus = "queued" | "running";
-type DecisionThinkingState = "planning" | "analysed";
 
 function getCodeGenerationStatus(value: unknown): CodeGenerationStatus | null {
   if (typeof value !== "object" || value === null || Array.isArray(value) || !("status" in value)) {
@@ -1438,32 +1319,20 @@ function getCodeGenerationStatus(value: unknown): CodeGenerationStatus | null {
 function AgentThinkingTasks({
   currentTask,
   isCoding,
-  thinkMode,
   codeGenerationStatus,
-  decisionThinkingState,
 }: {
   currentTask: number;
   isCoding: boolean;
-  thinkMode: boolean;
   codeGenerationStatus?: CodeGenerationStatus;
-  decisionThinkingState?: DecisionThinkingState;
 }) {
   const tasks = isCoding
-    ? thinkMode
-      ? ["Analysing", "Thinking", "Planning", "Executing", "Analysed"]
-      : ["Analysing", "Planning", "Executing", "Analysed"]
-    : thinkMode
-      ? ["Analysing", "Thinking", "Analysed"]
-      : ["Analysing", "Analysed"];
-  const task = decisionThinkingState === "planning"
-    ? "Planning"
-    : codeGenerationStatus === "queued"
+    ? ["Analysing", "Planning", "Executing", "Analysed"]
+    : ["Analysing", "Analysed"];
+  const task = codeGenerationStatus === "queued"
     ? "Queued for project build"
     : codeGenerationStatus === "running"
       ? "Building in E2B"
-      : decisionThinkingState === "analysed"
-        ? "Analysed"
-        : tasks[Math.min(currentTask, tasks.length - 1)];
+      : tasks[Math.min(currentTask, tasks.length - 1)];
   return (
     <span className="agent-thinking-tasks" aria-live="polite">
       <span key={task} className="agent-thinking-task">
@@ -1484,7 +1353,7 @@ export default function ChatWindow() {
   const [messages, setMessages] = useState<Message[]>([
     {
       role: "assistant",
-      content: getTellerGreeting(),
+      content: getCavixGreeting(),
       createdAt: Date.now(),
     },
   ]);
@@ -1619,18 +1488,10 @@ export default function ChatWindow() {
   const [imageGenerationProgress, setImageGenerationProgress] = useState(0);
   const isThinking = loading && activeAgent === "teller" && !isGeneratingImage;
   const isShowingThinkingTasks = loading && !isGeneratingImage;
-  const [thinkModeByHistory, setThinkModeByHistory] = useState<Record<string, boolean>>({});
-  const activeThinkMode = thinkMode ||
-    Boolean(activeHistoryId && thinkModeByHistory[activeHistoryId]);
-  const thinkingTaskCount = activeAgent === "code"
-    ? activeThinkMode ? 5 : 4
-    : activeThinkMode ? 3 : 2;
+  const thinkingTaskCount = activeAgent === "code" ? 4 : 2;
   const [thinkingTaskIndex, setThinkingTaskIndex] = useState(0);
   const [codeGenerationStatusByHistory, setCodeGenerationStatusByHistory] =
     useState<Record<string, CodeGenerationStatus>>({});
-  const [decisionThinkingByHistory, setDecisionThinkingByHistory] =
-    useState<Record<string, DecisionThinkingState>>({});
-  const decisionThinkingTimeoutsRef = useRef(new Map<string, number>());
 
   useEffect(() => {
     if (!isGeneratingImage) {
@@ -1656,13 +1517,6 @@ export default function ChatWindow() {
     return () => window.clearInterval(taskInterval);
   }, [isShowingThinkingTasks, thinkingTaskCount]);
 
-  useEffect(() => () => {
-    decisionThinkingTimeoutsRef.current.forEach((timeoutId) => {
-      window.clearTimeout(timeoutId);
-    });
-    decisionThinkingTimeoutsRef.current.clear();
-  }, []);
-
   const isRecordingRef = useRef(false);
   const isStartingRecordingRef = useRef(false);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -1677,15 +1531,7 @@ export default function ChatWindow() {
   const [historySearchQuery, setHistorySearchQuery] = useState("");
   const [isImageHistoryOpen, setIsImageHistoryOpen] = useState(false);
   const [isToolsOpen, setIsToolsOpen] = useState(false);
-  const [integrationToolkits, setIntegrationToolkits] = useState<IntegrationToolkit[]>(() => {
-    if (typeof window === "undefined") return [];
-    try {
-      const cached = JSON.parse(window.localStorage.getItem("grope-integration-toolkits") || "[]");
-      return Array.isArray(cached) ? cached as IntegrationToolkit[] : [];
-    } catch {
-      return [];
-    }
-  });
+  const [integrationToolkits, setIntegrationToolkits] = useState<IntegrationToolkit[]>([]);
   const [isLoadingIntegrations, setIsLoadingIntegrations] = useState(false);
   const [integrationError, setIntegrationError] = useState("");
   const [integrationSearchQuery, setIntegrationSearchQuery] = useState("");
@@ -1788,7 +1634,7 @@ export default function ChatWindow() {
   const [, setDailyImageLimit] = useState(5);
   const [confirmingActionId, setConfirmingActionId] = useState<string | null>(null);
   const accountProfile = {
-    name: user?.name || "Grod User",
+    name: user?.name || "Cavix User",
     email: user?.email || "user@example.com",
     picture:
       profilePicture ||
@@ -1873,44 +1719,6 @@ export default function ChatWindow() {
   useEffect(() => {
     setIsMounted(true);
   }, []);
-
-  const [showScrollDown, setShowScrollDown] = useState(false);
-
-  const updateScrollDown = useCallback(() => {
-    const container = messagesScrollRef.current;
-    if (!container) return;
-    setShowScrollDown(container.scrollHeight - container.scrollTop - container.clientHeight > 200);
-  }, []);
-
-  useEffect(() => {
-    const container = messagesScrollRef.current;
-    if (!container?.firstElementChild) return;
-    const observer = new ResizeObserver(updateScrollDown);
-    observer.observe(container);
-    observer.observe(container.firstElementChild);
-    return () => observer.disconnect();
-  }, [activeHistoryId, isImageHistoryOpen, isToolsOpen, updateScrollDown]);
-
-  useEffect(() => {
-    if (!isAttachmentMenuOpen && !isThemeMenuOpen) return;
-    const closeMenus = () => {
-      setIsAttachmentMenuOpen(false);
-      setIsThemeMenuOpen(false);
-    };
-    const handlePointerDown = (event: PointerEvent) => {
-      if (event.target instanceof Element && event.target.closest("[data-popover]")) return;
-      closeMenus();
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") closeMenus();
-    };
-    document.addEventListener("pointerdown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [isAttachmentMenuOpen, isThemeMenuOpen]);
 
   useEffect(() => {
     if (!authReady) return;
@@ -2010,7 +1818,7 @@ export default function ChatWindow() {
       setMessages([
         {
           role: "assistant",
-          content: getTellerGreeting(),
+          content: getCavixGreeting(),
           createdAt: Date.now(),
         },
       ]);
@@ -2018,7 +1826,7 @@ export default function ChatWindow() {
         const initialMessages: Message[] = [
           {
             role: "assistant",
-            content: getTellerGreeting(),
+            content: getCavixGreeting(),
             createdAt: Date.now(),
           },
         ];
@@ -2067,7 +1875,7 @@ export default function ChatWindow() {
             const initialMessages: Message[] = [
               {
                 role: "assistant",
-                content: getTellerGreeting(),
+                content: getCavixGreeting(),
                 createdAt: Date.now(),
               },
             ];
@@ -2256,11 +2064,9 @@ export default function ChatWindow() {
             history: histories.map((history) => ({
               ...history,
               messages: history.messages.map((message) => (
-                {
-                  ...message,
-                  ...(message.imageStoragePath ? { imageUrl: undefined } : {}),
-                  ...(message.videoStoragePath ? { videoUrl: undefined } : {}),
-                }
+                message.imageStoragePath
+                  ? { ...message, imageUrl: undefined }
+                  : message
               )),
             })),
           }),
@@ -2276,7 +2082,7 @@ export default function ChatWindow() {
   }, [getAccessTokenSilently, histories, isAuthenticated, isIncognito]);
 
   useEffect(() => {
-    if (isAuthLoading || !isAuthenticated) return;
+    if (!isToolsOpen || isAuthLoading || !isAuthenticated) return;
     let cancelled = false;
     setIsLoadingIntegrations(true);
     setIntegrationError("");
@@ -2309,14 +2115,6 @@ export default function ChatWindow() {
                 : toolkit
             )),
           );
-          try {
-            window.localStorage.setItem(
-              "grope-integration-toolkits",
-              JSON.stringify(data.toolkits),
-            );
-          } catch {
-            // The tools page should still work when local storage is unavailable.
-          }
         }
       } catch (error) {
         if (!cancelled) {
@@ -2334,7 +2132,7 @@ export default function ChatWindow() {
     return () => {
       cancelled = true;
     };
-  }, [getAccessTokenSilently, integrationRefreshKey, isAuthenticated, isAuthLoading]);
+  }, [getAccessTokenSilently, integrationRefreshKey, isAuthenticated, isAuthLoading, isToolsOpen]);
 
   function switchMode(mode: AgentMode) {
     if (isIncognito) return;
@@ -2409,7 +2207,7 @@ export default function ChatWindow() {
     setActiveMapQuery("");
     setMessages([{
       role: "assistant",
-      content: getTellerGreeting(),
+      content: getCavixGreeting(),
       createdAt: Date.now(),
     }]);
     setInput("");
@@ -2954,37 +2752,6 @@ export default function ChatWindow() {
     setGeneratingImageHistoryIds(next);
   }
 
-  function markDecisionPlanning(historyId: string) {
-    const existingTimeout = decisionThinkingTimeoutsRef.current.get(historyId);
-    if (existingTimeout !== undefined) window.clearTimeout(existingTimeout);
-    setDecisionThinkingByHistory((previous) => ({
-      ...previous,
-      [historyId]: "planning",
-    }));
-    const timeoutId = window.setTimeout(() => {
-      setDecisionThinkingByHistory((previous) => ({
-        ...previous,
-        [historyId]: "analysed",
-      }));
-      decisionThinkingTimeoutsRef.current.delete(historyId);
-    }, 1_200);
-    decisionThinkingTimeoutsRef.current.set(historyId, timeoutId);
-  }
-
-  function clearDecisionPlanning(historyId: string) {
-    const existingTimeout = decisionThinkingTimeoutsRef.current.get(historyId);
-    if (existingTimeout !== undefined) {
-      window.clearTimeout(existingTimeout);
-      decisionThinkingTimeoutsRef.current.delete(historyId);
-    }
-    setDecisionThinkingByHistory((previous) => {
-      if (!(historyId in previous)) return previous;
-      const next = { ...previous };
-      delete next[historyId];
-      return next;
-    });
-  }
-
   async function generateConversationTitle(
     historyId: string,
     conversationMessages: Message[],
@@ -3000,10 +2767,17 @@ export default function ChatWindow() {
         content: getPromptActionMessageContent(message),
       }));
     if (userMessages.length === 0) return;
-    const firstPromptTitle = createFallbackTitle(
-      userMessages.map((message) => message.content),
-    );
-    const legacyPromptTitle = cleanTitleText(userMessages[0].content);
+    const firstPromptTitle = userMessages[0].content.slice(0, 60);
+    const legacyPromptTitle = userMessages
+      .map((message) => message.content)
+      .join("\n")
+      .replace(/\s+/g, " ")
+      .split(" ")
+      .slice(0, 6)
+      .join(" ")
+      .replace(/[^\w\s-]/g, "")
+      .trim()
+      .slice(0, 60);
     const existingTitle = existingTitleOverride ??
       histories.find((history) => history.id === historyId)?.title;
     const isPlaceholderTitle = !existingTitle ||
@@ -3053,8 +2827,17 @@ export default function ChatWindow() {
         titleGenerationStartedRef.current.delete(historyId);
         return;
       }
-      const title = cleanTitleText(data.title);
-      if (!isValidConversationTitle(title)) {
+      const title = data.title
+        .replace(/^[\s"*'`–-]+|[\s"*'`–-]+$/g, "")
+        .replace(/\s+/g, " ")
+        .slice(0, 60)
+        .trim();
+      const metaTitlePattern =
+        /^(?:title(?:\s+generation)?|conversation(?:\s+title)?|chat(?:\s+title)?|here(?:['’]s|\s+is)\s+(?:a\s+)?(?:title|conversation)|i(?:['’]d)?\s+(?:title|suggest)|generated?\s+title)\b/i;
+      const hasMetaTitleText =
+        metaTitlePattern.test(title) ||
+        /\b(?:title generation instruction|title generation prompt)\b/i.test(title);
+      if (!title || hasMetaTitleText) {
         titleGenerationStartedRef.current.delete(historyId);
         return;
       }
@@ -3165,61 +2948,6 @@ export default function ChatWindow() {
     return generatedImage;
   }
 
-  async function generateVideoForChat(
-    historyId: string,
-    prompt: string,
-    signal: AbortSignal,
-  ): Promise<Message> {
-    const token = isAuthenticated ? await getAccessTokenSilently() : null;
-    const response = await fetch("/api/videos/generate", {
-      method: "POST",
-      signal,
-      headers: {
-        "Content-Type": "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-      body: JSON.stringify({
-        prompt,
-        historyId,
-        duration: 6,
-        resolution: "1920x1080",
-        fps: 24,
-        generateAudio: true,
-      }),
-    });
-    const videoData = await response.json() as {
-      error?: unknown;
-      videoUrl?: unknown;
-      videoStoragePath?: unknown;
-      videoDescription?: unknown;
-    };
-    if (!response.ok) {
-      throw new Error(
-        typeof videoData.error === "string" ? videoData.error : "Video generation failed.",
-      );
-    }
-    if (
-      typeof videoData.videoUrl !== "string" ||
-      !/^data:video\/mp4;base64,[A-Za-z0-9+/]+={0,2}$/.test(videoData.videoUrl) ||
-      (videoData.videoStoragePath !== undefined &&
-        (typeof videoData.videoStoragePath !== "string" ||
-          !/^postgres:[0-9a-f-]{36}$/i.test(videoData.videoStoragePath))) ||
-      typeof videoData.videoDescription !== "string" ||
-      !videoData.videoDescription.trim()
-    ) {
-      throw new Error("The generated video could not be verified. Please try again.");
-    }
-    return {
-      role: "assistant",
-      content: "Here’s the video you asked for.",
-      videoUrl: videoData.videoUrl,
-      ...(typeof videoData.videoStoragePath === "string"
-        ? { videoStoragePath: videoData.videoStoragePath }
-        : {}),
-      videoDescription: videoData.videoDescription,
-    };
-  }
-
   async function attachImageTemplate(template: (typeof IMAGE_PROMPT_TEMPLATES)[number]) {
     setIsImageTemplateLoading(true);
     setSpeechError("");
@@ -3285,13 +3013,12 @@ export default function ChatWindow() {
     const trimmedMessage = messageText.trim();
     const submittedMessage = trimmedMessage;
     if (!submittedMessage) return;
+    const shouldBuildProject = activeAgent === "teller" &&
+      !selectedPromptAction &&
+      inferCodeIntentHeuristic(submittedMessage) === "PROJECT_ZIP";
     const requestPromptAction = sourceCode !== undefined
       ? "code"
-      : selectedPromptAction ??
-        (activeAgent === "teller" &&
-        inferCodeIntentHeuristic(submittedMessage) === "PROJECT_ZIP"
-          ? "code"
-          : null);
+      : selectedPromptAction ?? (shouldBuildProject ? "code" : null);
     if (
       activeAgent === "code" &&
       !codeAgentAnomalyId &&
@@ -3303,12 +3030,10 @@ export default function ChatWindow() {
     const documentIntent = inferDocumentIntent(submittedMessage);
     const explicitImageIntent = isExplicitImageGenerationRequest(submittedMessage) ||
       isImageModificationPrompt(submittedMessage);
-    const explicitVideoIntent = isExplicitVideoGenerationRequest(submittedMessage);
     const requestsImageGeneration = requestPromptAction === "image" ||
       explicitImageIntent ||
       (!documentIntent && isImageGenerationPrompt(submittedMessage));
-    if (authReady && !hasSession && activeAgent === "teller" &&
-      (requestsImageGeneration || explicitVideoIntent)) {
+    if (authReady && !hasSession && activeAgent === "teller" && requestsImageGeneration) {
       sessionStorage.setItem(PENDING_IMAGE_REQUEST_KEY, JSON.stringify({
         prompt: submittedMessage,
         promptAction: requestPromptAction,
@@ -3318,37 +3043,20 @@ export default function ChatWindow() {
       setShowImageLoginPrompt(true);
       return;
     }
-    const requestFile = imageEditReference ? null : hasSession ? pendingFile : null;
-    const shouldAttemptAutomaticCodeGeneration =
-      sourceCode === undefined &&
-      requestPromptAction === "code" &&
-      activeAgent === "teller" &&
-      isAuthenticated &&
-      !isIncognito &&
-      !requestFile;
     if (
-      sourceCode === undefined &&
+      requestPromptAction !== "code" &&
       monthlyChatCount >= usageLimit &&
       !getExplicitMemoryRequest(submittedMessage)
     ) return;
     const requestHistoryId = activeHistoryIdRef.current;
     if (!requestHistoryId) return;
     if (requestHistoryId && loadingHistoryIdsRef.current.has(requestHistoryId)) return;
-    clearDecisionPlanning(requestHistoryId);
     const requestAgent = activeAgent;
-    const automaticallyEnabledThinkMode = !thinkMode &&
-      monthlyChatCount + THINK_MODE_USAGE_COST <= usageLimit &&
-      shouldAutomaticallyThink(submittedMessage);
-    const requestThinkMode = thinkMode || automaticallyEnabledThinkMode;
-    setThinkingTaskIndex(0);
-    setThinkModeByHistory((previous) => ({
-      ...previous,
-      [requestHistoryId]: requestThinkMode,
-    }));
+    const requestThinkMode = thinkMode;
     const thinkUsageLimitMessage = "Think mode uses two chats per response. Turn it off or upgrade your plan to continue.";
     const requestController = new AbortController();
     let requestTimedOut = false;
-    const requestWatchdogMs = sourceCode !== undefined || shouldAttemptAutomaticCodeGeneration
+    const requestWatchdogMs = requestPromptAction === "code"
       ? 30 * 60 * 1000
       : 5 * 60 * 1000;
     const requestWatchdog = window.setTimeout(() => {
@@ -3365,6 +3073,7 @@ export default function ChatWindow() {
     }, requestWatchdogMs);
     requestControllersRef.current.set(requestHistoryId, requestController);
     setResearchSitesByHistory((previous) => ({ ...previous, [requestHistoryId]: [] }));
+    const requestFile = imageEditReference ? null : hasSession ? pendingFile : null;
     autoScrollToThinkingHistoryRef.current = requestHistoryId;
     const markUnreadIfInactive = () => {
       if (document.visibilityState === "visible" && activeHistoryIdRef.current === requestHistoryId) return;
@@ -3427,7 +3136,6 @@ export default function ChatWindow() {
         : documentImageMessage?.imageStoragePath;
       const requestBody = JSON.stringify({
         agent: requestAgent,
-        codeGenerationMode: sourceCode === undefined && requestPromptAction === "code",
         ...(requestAgent === "code"
           ? {
               anomalyReportId: [...chatMessages]
@@ -3528,166 +3236,15 @@ export default function ChatWindow() {
               ...previous,
               [requestHistoryId]: sites,
             }));
-          }, () => markDecisionPlanning(requestHistoryId))
+          })
         : await response.json() as ChatResponsePayload;
-      if (!response.ok) throw new Error(data.error || "Grod could not complete that request.");
+      if (!response.ok) throw new Error(data.error || "Cavix could not complete that request.");
       return data;
     };
-    const runCodeGeneration = async (automatic: boolean, projectSourceCode?: string) => {
-      let token = await getAccessTokenSilently();
-      const sendCodeRequest = (accessToken: string) => fetch("/api/code-generator", {
-        method: "POST",
-        signal: requestController.signal,
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          prompt: submittedMessage,
-          agent: requestAgent,
-          historyId: requestHistoryId,
-          ...(automatic ? { automatic: true } : { sourceCode: projectSourceCode }),
-        }),
-      });
-      const sendCodeStatusRequest = (jobId: string, accessToken: string) => fetch(
-        `/api/code-generator?jobId=${encodeURIComponent(jobId)}`,
-        {
-          headers: { Authorization: `Bearer ${accessToken}` },
-          cache: "no-store",
-          signal: requestController.signal,
-        },
-      );
-      const sendAuthorizedCodeRequest = async (send: (accessToken: string) => Promise<Response>) => {
-        let response = await send(token);
-        if (response.status === 401) {
-          token = await getAccessTokenSilently({ cacheMode: "off" });
-          response = await send(token);
-        }
-        return response;
-      };
-      let response = await sendAuthorizedCodeRequest(sendCodeRequest);
-      if (automatic && response.status !== 202) {
-        const result: unknown = await response.json();
-        if (
-          response.ok &&
-          typeof result === "object" &&
-          result !== null &&
-          !Array.isArray(result) &&
-          "strategy" in result &&
-          result.strategy === "SHOW_CODE"
-        ) {
-          if ("decisionUsed" in result && result.decisionUsed === true) {
-            markDecisionPlanning(requestHistoryId);
-          }
-          return false;
-        }
-        const errorMessage =
-          typeof result === "object" &&
-          result !== null &&
-          !Array.isArray(result) &&
-          "error" in result &&
-          typeof result.error === "string"
-            ? result.error
-            : "Could not decide how to handle this code request.";
-        throw new Error(errorMessage);
-      }
-      if (response.status === 202) {
-        const queuedResult: unknown = await response.json();
-        if (
-          typeof queuedResult === "object" &&
-          queuedResult !== null &&
-          !Array.isArray(queuedResult) &&
-          "decisionUsed" in queuedResult &&
-          queuedResult.decisionUsed === true
-        ) {
-          markDecisionPlanning(requestHistoryId);
-        }
-        const initialStatus = getCodeGenerationStatus(queuedResult) || "queued";
-        setCodeGenerationStatusByHistory((previous) => ({
-          ...previous,
-          [requestHistoryId]: initialStatus,
-        }));
-        const jobId =
-          typeof queuedResult === "object" &&
-          queuedResult !== null &&
-          !Array.isArray(queuedResult) &&
-          "jobId" in queuedResult &&
-          typeof queuedResult.jobId === "string"
-            ? queuedResult.jobId
-            : "";
-        if (!jobId) throw new Error("The project generation job was not queued correctly.");
-        do {
-          await new Promise<void>((resolve) => window.setTimeout(resolve, 2_500));
-          requestController.signal.throwIfAborted();
-          response = await sendAuthorizedCodeRequest(
-            (accessToken) => sendCodeStatusRequest(jobId, accessToken),
-          );
-          if (response.status === 202) {
-            const statusResult: unknown = await response.json();
-            const status = getCodeGenerationStatus(statusResult);
-            if (status) {
-              setCodeGenerationStatusByHistory((previous) => ({
-                ...previous,
-                [requestHistoryId]: status,
-              }));
-            }
-          }
-        } while (response.status === 202);
-      }
-      if (!response.ok) {
-        const result: unknown = await response.json();
-        const errorMessage =
-          typeof result === "object" &&
-          result !== null &&
-          !Array.isArray(result) &&
-          "error" in result &&
-          typeof result.error === "string"
-          ? result.error
-          : "Could not generate the project.";
-        throw new Error(errorMessage);
-      }
-      const archive = await response.blob();
-      if (!archive.size) throw new Error("The generated ZIP archive was empty.");
-      const fileName =
-        response.headers.get("Content-Disposition")?.match(/filename="([^"]+)"/i)?.[1] ||
-        "generated-project.zip";
-      const fileId = response.headers.get("X-Project-File-Id");
-      if (!fileId) throw new Error("The generated ZIP was not saved to File history.");
-      const projectVerification = parseProjectVerificationHeader(
-        response.headers.get("X-Project-Verification"),
-      );
-      const projectReply = decodeURIComponent(response.headers.get("X-Project-Message") || "") ||
-        "Your project is ready to download.";
-      const verificationSummary = projectVerification?.kind === "application" &&
-        projectVerification.checks.length > 0
-        ? `\n\n**Verification passed**\n${projectVerification.checks.map((check) => `- ${check} passed`).join("\n")}`
-        : projectVerification?.kind === "static"
-          ? "\n\n**Verification:** Static project; npm checks were not required."
-          : "";
-      const assistantMessage: Message = {
-        role: "assistant",
-        content: `${projectReply}${verificationSummary}`,
-        createdAt: Date.now(),
-        file: null,
-        documentFiles: [{
-          id: fileId,
-          fileName,
-          contentType: "application/zip",
-          fileSize: archive.size,
-          projectVerification,
-        }],
-      };
-      const nextMessages = [...updatedMessages, assistantMessage];
-      if (activeHistoryIdRef.current === requestHistoryId) setMessages(nextMessages);
-      updateHistoryMessages(requestHistoryId, nextMessages, { agent: "teller" });
-      markUnreadIfInactive();
-      return true;
-    };
-
     try {
-      if (sourceCode !== undefined) {
+      if (requestPromptAction === "code") {
         if (requestAgent !== "teller") {
-          throw new Error("Project ZIP creation is available only in the primary agent.");
+          throw new Error("Build a project is available only in the primary agent.");
         }
         if (requestFile) {
           throw new Error("Project generation currently accepts text-only requests. Remove the attachment and try again.");
@@ -3698,10 +3255,110 @@ export default function ChatWindow() {
         if (isIncognito) {
           throw new Error("Project ZIPs are saved to File history, so generation is unavailable in Incognito chats.");
         }
-        await runCodeGeneration(false, sourceCode);
+        let token = await getAccessTokenSilently();
+        const sendCodeRequest = (accessToken: string) => fetch("/api/code-generator", {
+          method: "POST",
+          signal: requestController.signal,
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            prompt: submittedMessage,
+            agent: requestAgent,
+            historyId: requestHistoryId,
+            ...(sourceCode !== undefined ? { sourceCode } : {}),
+          }),
+        });
+        const sendCodeStatusRequest = (jobId: string, accessToken: string) => fetch(
+          `/api/code-generator?jobId=${encodeURIComponent(jobId)}`,
+          {
+            headers: { Authorization: `Bearer ${accessToken}` },
+            cache: "no-store",
+            signal: requestController.signal,
+          },
+        );
+        const sendAuthorizedCodeRequest = async (send: (accessToken: string) => Promise<Response>) => {
+          let response = await send(token);
+          if (response.status === 401) {
+            token = await getAccessTokenSilently({ cacheMode: "off" });
+            response = await send(token);
+          }
+          return response;
+        };
+        let response = await sendAuthorizedCodeRequest(sendCodeRequest);
+        if (response.status === 202) {
+          const queuedResult: unknown = await response.json();
+          const initialStatus = getCodeGenerationStatus(queuedResult) || "queued";
+          setCodeGenerationStatusByHistory((previous) => ({
+            ...previous,
+            [requestHistoryId]: initialStatus,
+          }));
+          const jobId =
+            typeof queuedResult === "object" &&
+            queuedResult !== null &&
+            !Array.isArray(queuedResult) &&
+            "jobId" in queuedResult &&
+            typeof queuedResult.jobId === "string"
+              ? queuedResult.jobId
+              : "";
+          if (!jobId) throw new Error("The project generation job was not queued correctly.");
+          do {
+            await new Promise<void>((resolve) => window.setTimeout(resolve, 2_500));
+            requestController.signal.throwIfAborted();
+            response = await sendAuthorizedCodeRequest(
+              (accessToken) => sendCodeStatusRequest(jobId, accessToken),
+            );
+            if (response.status === 202) {
+              const statusResult: unknown = await response.json();
+              const status = getCodeGenerationStatus(statusResult);
+              if (status) {
+                setCodeGenerationStatusByHistory((previous) => ({
+                  ...previous,
+                  [requestHistoryId]: status,
+                }));
+              }
+            }
+          } while (response.status === 202);
+        }
+        if (!response.ok) {
+          const result: unknown = await response.json();
+          const errorMessage =
+            typeof result === "object" &&
+            result !== null &&
+            !Array.isArray(result) &&
+            "error" in result &&
+            typeof result.error === "string"
+            ? result.error
+            : "Could not generate the project.";
+          throw new Error(errorMessage);
+        }
+        const archive = await response.blob();
+        if (!archive.size) throw new Error("The generated ZIP archive was empty.");
+        const fileName =
+          response.headers.get("Content-Disposition")?.match(/filename="([^"]+)"/i)?.[1] ||
+          "generated-project.zip";
+        const fileId = response.headers.get("X-Project-File-Id");
+        if (!fileId) throw new Error("The generated ZIP was not saved to File history.");
+        const download = { fileId, fileName };
+        const assistantMessage: Message = {
+          role: "assistant",
+          content: decodeURIComponent(response.headers.get("X-Project-Message") || "") ||
+            "Your project is ready to download.",
+          createdAt: Date.now(),
+          file: null,
+          documentFiles: [{
+            id: fileId,
+            fileName,
+            contentType: "application/zip",
+          }],
+        };
+        const nextMessages = [...updatedMessages, assistantMessage];
+        if (activeHistoryIdRef.current === requestHistoryId) setMessages(nextMessages);
+        updateHistoryMessages(requestHistoryId, nextMessages, { agent: "teller" });
+        markUnreadIfInactive();
         return;
       }
-      if (shouldAttemptAutomaticCodeGeneration && await runCodeGeneration(true)) return;
 
       const hasImageUpload = Boolean(requestFile?.type.startsWith("image/"));
       const currentVisualDirection = extractVisualDetails(userMessage.content);
@@ -3726,58 +3383,15 @@ export default function ChatWindow() {
         previousGeneratedImage && isImageVariationPrompt(userMessage.content),
       );
       const explicitImageIntent = isExplicitImageGenerationRequest(userMessage.content);
-      const explicitVideoIntent = isExplicitVideoGenerationRequest(userMessage.content);
       const documentIntent = inferDocumentIntent(userMessage.content);
       const shouldClassifyImageIntent = !documentIntent ||
         explicitImageIntent ||
         shouldEditGeneratedImage ||
         shouldCreateImageVariation ||
         requestPromptAction === "image";
-      const shouldSkipImageClassification = explicitVideoIntent;
       let classifiedImageIntent = false;
       let classifiedOtherIntent = false;
-      let imageDecisionUsed = false;
       let imageIntentClassificationFailed = false;
-      let classifiedVideoIntent = explicitVideoIntent;
-      let classifiedVideoOtherIntent = false;
-      if (
-        requestAgent === "teller" &&
-        isAuthenticated &&
-        !explicitVideoIntent &&
-        userMessage.content.length <= 4000 &&
-        !requestFile
-      ) {
-        try {
-          const token = await getAccessTokenSilently();
-          const videoClassificationResponse = await fetch("/api/videos/classify", {
-            method: "POST",
-            signal: requestController.signal,
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${token}`,
-            },
-            body: JSON.stringify({
-              prompt: userMessage.content,
-              hasReferenceImage: Boolean(previousGeneratedImage),
-            }),
-          });
-          const videoClassificationData = await videoClassificationResponse.json().catch(() => null);
-          if (
-            videoClassificationResponse.ok &&
-            videoClassificationData &&
-            typeof videoClassificationData === "object" &&
-            "isVideoGenerationIntent" in videoClassificationData &&
-            typeof videoClassificationData.isVideoGenerationIntent === "boolean"
-          ) {
-            classifiedVideoIntent = videoClassificationData.isVideoGenerationIntent;
-            classifiedVideoOtherIntent =
-              "hasOtherIntent" in videoClassificationData &&
-              videoClassificationData.hasOtherIntent === true;
-          }
-        } catch (error) {
-          if (!(error instanceof TypeError)) throw error;
-        }
-      }
       const useImageIntentHeuristic = (
         !isAuthenticated ||
         requestAgent !== "teller" ||
@@ -3787,7 +3401,6 @@ export default function ChatWindow() {
         isAuthenticated &&
         userMessage.content.length <= 4000 &&
         shouldClassifyImageIntent &&
-        !shouldSkipImageClassification &&
         (!requestFile || hasImageUpload)) {
         const token = await getAccessTokenSilently();
         let classificationResponse: Response | null = null;
@@ -3837,9 +3450,6 @@ export default function ChatWindow() {
             classifiedImageIntent = classificationData.isImageGenerationIntent;
             classifiedOtherIntent = "hasOtherIntent" in classificationData &&
               classificationData.hasOtherIntent === true;
-            imageDecisionUsed = "decisionUsed" in classificationData &&
-              classificationData.decisionUsed === true;
-            if (imageDecisionUsed) markDecisionPlanning(requestHistoryId);
           } else {
             imageIntentClassificationFailed = true;
           }
@@ -3855,23 +3465,6 @@ export default function ChatWindow() {
         explicitImageIntent ||
         localImageIntent ||
         requestPromptAction === "image";
-      const shouldGenerateVideo = hasSession &&
-        (classifiedVideoIntent || explicitVideoIntent) &&
-        !requestFile;
-      if (shouldGenerateVideo) {
-        const generatedVideoAssistantMessage = await generateVideoForChat(
-          requestHistoryId,
-          userMessage.content,
-          requestController.signal,
-        );
-        if (!classifiedVideoOtherIntent) {
-          const nextMessages = [...updatedMessages, generatedVideoAssistantMessage];
-          if (activeHistoryIdRef.current === requestHistoryId) setMessages(nextMessages);
-          updateHistoryMessages(requestHistoryId, nextMessages, { agent: requestAgent });
-          markUnreadIfInactive();
-          return;
-        }
-      }
       const shouldGenerateImage = hasSession && (requestPromptAction === "image" ||
         (allowImageGeneration && hasImageUpload
         ? explicitImageIntent ||
@@ -3899,9 +3492,6 @@ export default function ChatWindow() {
       }
 
       if (shouldGenerateImage) {
-        if (imageDecisionUsed) {
-          await new Promise<void>((resolve) => window.setTimeout(resolve, 1_500));
-        }
         const imagePrompt = currentVisualDirection ||
           (shouldCreateImageVariation
             ? [
@@ -4097,13 +3687,7 @@ export default function ChatWindow() {
       updateHistoryMessages(requestHistoryId, nextMessages, { agent: requestAgent });
     } finally {
       window.clearTimeout(requestWatchdog);
-      setThinkModeByHistory((previous) => {
-        if (!(requestHistoryId in previous)) return previous;
-        const next = { ...previous };
-        delete next[requestHistoryId];
-        return next;
-      });
-      if (sourceCode !== undefined || shouldAttemptAutomaticCodeGeneration) {
+      if (requestPromptAction === "code") {
         setCodeGenerationStatusByHistory((previous) => {
           if (!(requestHistoryId in previous)) return previous;
           const next = { ...previous };
@@ -4444,12 +4028,7 @@ export default function ChatWindow() {
   }
 
   async function copyText(text: string, index: number) {
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      setSpeechError("Could not copy to the clipboard.");
-      return;
-    }
+    await navigator.clipboard.writeText(text);
     setCopiedMessage(index);
     window.setTimeout(() => setCopiedMessage((current) => current === index ? null : current), 1400);
   }
@@ -4567,7 +4146,7 @@ export default function ChatWindow() {
     setSelectedWriteTemplatePrompt(null);
     promptUndoStackRef.current = [];
     setPendingFile(message.file || null);
-    window.setTimeout(() => promptInputRef.current?.focus(), 0);
+    window.setTimeout(() => document.querySelector<HTMLInputElement>("input[placeholder='Ask Cavix anything...']")?.focus(), 0);
   }
 
   async function submitImageEdit() {
@@ -4636,7 +4215,7 @@ export default function ChatWindow() {
       ? "monday.com"
       : activeAgent === "code"
         ? "Code Fixer"
-        : "Grod";
+        : "Cavix";
   const normalizedHistorySearchQuery = historySearchQuery.trim().toLocaleLowerCase();
   const matchingModeHistories = modeHistories.filter((history) => (
     !normalizedHistorySearchQuery ||
@@ -4658,7 +4237,7 @@ export default function ChatWindow() {
     messages.every((message) => message.role !== "user");
   const shouldHideWelcomeGreeting = messages.some((message) => message.role === "user") &&
     messages[0]?.role === "assistant" &&
-    messages[0].content === getTellerGreeting();
+    messages[0].content === getCavixGreeting();
   const selectedPrompt = PROMPT_SUGGESTIONS.find(
     (prompt) => prompt.action === selectedPromptAction,
   );
@@ -4792,11 +4371,16 @@ export default function ChatWindow() {
 
   return (
     <div data-theme={theme} className="chat-viewport flex min-h-0 min-w-0 select-none overflow-hidden bg-neutral-900 text-white">
-      <aside className={`fixed inset-y-0 left-0 z-40 w-72 transform border-r border-neutral-800 bg-neutral-900 p-4 transition-[transform,box-shadow,border-color,visibility] duration-300 ease-out hover:border-sky-400/20 hover:shadow-[4px_0_24px_rgba(56,189,248,0.08)] md:static md:translate-x-0 ${isHistoryVisible ? 'md:block' : 'md:hidden'} ${isSidebarOpen ? "translate-x-0" : "-translate-x-full max-md:invisible md:translate-x-0"}`}>
+      <aside className={`fixed inset-y-0 left-0 z-40 w-72 transform border-r border-neutral-800 bg-neutral-900 p-4 transition-[transform,box-shadow,border-color] duration-300 ease-out hover:border-sky-400/20 hover:shadow-[4px_0_24px_rgba(56,189,248,0.08)] active:scale-[0.995] md:static md:translate-x-0 ${isHistoryVisible ? 'md:block' : 'md:hidden'} ${isSidebarOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0"}`} aria-hidden={!isSidebarOpen && true}>
         <div className="flex h-full flex-col">
           <div className="mb-4">
             <div className="mb-2 flex h-10 items-center justify-between">
-              <span className="px-1 text-xl font-bold tracking-tight text-white">Grod</span>
+              <Image
+                src={cavixEmblem}
+                alt=""
+                priority
+                className="h-10 w-10 rounded-full object-cover drop-shadow-[0_0_16px_rgba(59,130,246,0.3)]"
+              />
               <div className="flex items-center gap-1">
                 <button className="flex h-9 w-9 items-center justify-center rounded-md text-neutral-300 transition hover:bg-neutral-800 hover:text-white md:hidden" onClick={() => setIsSidebarOpen(false)} aria-label="Close sidebar" title="Close sidebar">
                   <PanelLeftClose size={18} aria-hidden="true" />
@@ -5169,7 +4753,7 @@ export default function ChatWindow() {
                   Upgrade
                 </PayPalUpgradeButton>
               )}
-              <div className="relative" data-popover>
+              <div className="relative">
                 <button
                   type="button"
                   onClick={() => setIsThemeMenuOpen((open) => !open)}
@@ -5308,7 +4892,7 @@ export default function ChatWindow() {
                       <div className="mb-3 flex items-center justify-between gap-3">
                         <div>
                           <h2 id="installed-tools-heading" className="text-lg font-semibold text-white">Installed addons</h2>
-                          <p className="mt-1 text-sm text-neutral-500">Connected apps ready for Grod to use.</p>
+                          <p className="mt-1 text-sm text-neutral-500">Connected apps ready for Cavix to use.</p>
                         </div>
                         <span className="rounded-full border border-neutral-700 px-2.5 py-1 text-xs text-neutral-400">
                           {integrationToolkits.filter(isToolkitInstalled).length} installed
@@ -5363,7 +4947,12 @@ export default function ChatWindow() {
                     </section>
                   )}
 
-                  {integrationToolkits.length === 0 && !isLoadingIntegrations && !integrationError ? (
+                  {isLoadingIntegrations && integrationToolkits.length === 0 ? (
+                    <div className="flex items-center justify-center gap-2 py-16 text-neutral-400" role="status">
+                      <LoaderCircle size={18} className="animate-spin" aria-hidden="true" />
+                      Loading app integrations...
+                    </div>
+                  ) : integrationToolkits.length === 0 && !integrationError ? (
                     <p className="rounded-xl border border-dashed border-neutral-700 px-4 py-16 text-center text-neutral-400">
                       No app integrations are currently available.
                     </p>
@@ -5673,7 +5262,7 @@ export default function ChatWindow() {
                           </button>
                           <a
                             href={selectedHistoryPreview.image.imageUrl}
-                            download={`grod-generated-${selectedHistoryPreview.image.id}.png`}
+                            download={`cavix-generated-${selectedHistoryPreview.image.id}.png`}
                             className="rounded-lg border border-neutral-700 px-3 py-2 text-xs text-neutral-200 hover:bg-neutral-800"
                           >
                             Download
@@ -5729,10 +5318,9 @@ export default function ChatWindow() {
         <div
           ref={messagesScrollRef}
           data-chat-messages="true"
-          onScroll={updateScrollDown}
           className={`min-h-0 ${
             isMainAgentWelcome ? "flex-none overflow-visible" : "flex-1 overflow-y-auto"
-          } ${isMainAgentWelcome ? "-translate-y-8" : ""} p-4 modern-scroll`}
+          } p-4 modern-scroll`}
         >
           <div className={`mx-auto flex min-w-0 max-w-3xl flex-col space-y-4 ${isThinking ? "pb-[70vh]" : ""}`}>
             {messages.map((message, index) => (
@@ -5748,8 +5336,10 @@ export default function ChatWindow() {
                   }`
                   : message.file?.type.startsWith("image/")
                     ? "group ml-auto flex w-fit min-w-0 max-w-[85%] flex-col self-end text-left [overflow-wrap:anywhere]"
-                    : `group ml-auto w-fit min-w-0 max-w-[85%] self-end overflow-hidden rounded-3xl rounded-br-lg px-4 py-2.5 text-left [overflow-wrap:anywhere] ${
-                        message.promptAction ? "bg-neutral-800" : "bg-blue-600"
+                    : `group ml-auto w-fit min-w-0 max-w-[85%] self-end overflow-hidden rounded-[2rem] p-4 text-left [overflow-wrap:anywhere] shadow-md transition-transform duration-300 ease-out hover:scale-[1.015] active:scale-[0.99] motion-reduce:transition-none ${
+                        message.promptAction
+                          ? "bg-neutral-800 shadow-black/30"
+                          : "bg-blue-600 shadow-blue-950/30"
                       }`}
               >
                 {message.role === "user" && message.file && (
@@ -5778,27 +5368,6 @@ export default function ChatWindow() {
                     }}
                   />
                 ))}
-                {message.videoUrl && (
-                  <div className="mb-3">
-                    <video
-                      src={message.videoUrl}
-                      controls
-                      preload="metadata"
-                      className="max-h-[min(70vh,640px)] max-w-full rounded-md"
-                      aria-label={message.videoDescription || "Generated video"}
-                    />
-                    {message.role === "assistant" && (
-                      <a
-                        href={message.videoUrl}
-                        download={`grod-video-${index + 1}.mp4`}
-                        className="mt-3 inline-flex w-fit items-center gap-2 rounded-xl border border-neutral-700 bg-neutral-900/80 px-3 py-2 text-xs text-neutral-200 transition hover:border-neutral-500 hover:bg-neutral-800"
-                      >
-                        <Download size={14} aria-hidden="true" />
-                        Download video
-                      </a>
-                    )}
-                  </div>
-                )}
                 {(message.imageUrl || message.imageSearchResults?.length) && (
                   <div className="mb-3">
                     {message.imageUrl && (
@@ -5975,16 +5544,14 @@ export default function ChatWindow() {
                   index === latestAssistantMessageIndex &&
                   index > 0 ? (
                     <ProgressiveResponse content={message.content}>
-                      {(visibleContent) => (
-                        <FormattedMessage
-                          content={visibleContent}
-                          onCopyCode={(code) => void copyText(code, index)}
-                          onCreateProjectZip={isPrimaryAgentSession
-                            ? (code) => void sendMessage("Create a downloadable project ZIP from this code.", undefined, code)
-                            : undefined}
-                          projectZipDisabled={loading || Boolean(pendingFile)}
-                        />
-                      )}
+                      <FormattedMessage
+                        content={message.content}
+                        onCopyCode={(code) => void copyText(code, index)}
+                        onCreateProjectZip={isPrimaryAgentSession
+                          ? (code) => void sendMessage("Create a downloadable project ZIP from this code.", undefined, code)
+                          : undefined}
+                        projectZipDisabled={loading || Boolean(pendingFile)}
+                      />
                     </ProgressiveResponse>
                   ) : (
                     <FormattedMessage
@@ -6029,10 +5596,10 @@ export default function ChatWindow() {
                     </p>
                   )}
                 {!(message.role === "assistant" && isMainAgentWelcome) && (
-                <div className="mt-3 flex gap-2 pt-2 opacity-70">
+                <div className="mt-2 flex flex-wrap items-center gap-1">
                   {message.role === "assistant" ? (
                     <>
-                      <button type="button" onClick={() => void copyText(message.content, index)} className="rounded px-1 text-xl leading-none text-neutral-300 hover:text-white" aria-label={copiedMessage === index ? "Copied" : "Copy message"} title={copiedMessage === index ? "Copied" : "Copy message"}>{copiedMessage === index ? "✓" : "⧉"}</button>
+                      <button type="button" onClick={() => void copyText(message.content, index)} className="flex h-8 w-8 items-center justify-center rounded-lg text-neutral-400 hover:bg-white/10 hover:text-white" aria-label={copiedMessage === index ? "Copied" : "Copy message"} title={copiedMessage === index ? "Copied" : "Copy message"}>{copiedMessage === index ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}</button>
                       <button
                         type="button"
                         onClick={() => void generateVoiceReply(getVoiceContent(message), index)}
@@ -6053,12 +5620,10 @@ export default function ChatWindow() {
                       </button>
                     </>
                   ) : (
-                    <button type="button" onClick={() => editMessage(message, index)} className="rounded px-1 text-xl leading-none text-neutral-300 hover:text-white" aria-label="Edit message" title="Edit message">✎</button>
+                    <button type="button" onClick={() => editMessage(message, index)} className="flex h-8 w-8 items-center justify-center rounded-lg text-neutral-400 hover:bg-white/10 hover:text-white" aria-label="Edit message" title="Edit message"><Pencil size={15} aria-hidden="true" /></button>
                   )}
-                </div>
-                )}
                   {message.pendingAction && (
-                    <div className="mt-3 rounded-xl border border-amber-400/30 bg-amber-400/5 p-3 text-sm">
+                    <div className="mt-3 w-full rounded-lg border border-amber-400/30 bg-amber-400/5 p-3 text-sm">
                       <p className="font-medium text-amber-100">
                         {message.pendingAction.type === "documentero.generate_document" ||
                         message.pendingAction.type === "office_word.create_document" ||
@@ -6110,6 +5675,8 @@ export default function ChatWindow() {
                       </div>
                     </div>
                   )}
+                </div>
+                )}
                 {voiceReplyError?.index === index &&
                   voiceReplyError.historyId === activeHistoryId &&
                   voiceReplyError.content === getVoiceContent(message) && (
@@ -6140,8 +5707,8 @@ export default function ChatWindow() {
                 aria-label={isGeneratingImage
                   ? `Estimated image generation progress: ${imageGenerationProgress}%`
                   : researchSites.length > 0
-                    ? `Researching ${researchSites.length} websites; Grod is thinking`
-                    : "Grod is thinking"}
+                    ? `Researching ${researchSites.length} websites; Cavix is thinking`
+                    : "Cavix is thinking"}
               >
                 {activeAgent === "teller" && researchSites.length > 0 && (
                   <div
@@ -6184,15 +5751,9 @@ export default function ChatWindow() {
                     <AgentThinkingTasks
                       currentTask={thinkingTaskIndex}
                       isCoding={activeAgent === "code"}
-                      thinkMode={activeThinkMode}
                       codeGenerationStatus={
                         activeHistoryId
                           ? codeGenerationStatusByHistory[activeHistoryId]
-                          : undefined
-                      }
-                      decisionThinkingState={
-                        activeHistoryId
-                          ? decisionThinkingByHistory[activeHistoryId]
                           : undefined
                       }
                     />
@@ -6206,21 +5767,7 @@ export default function ChatWindow() {
 
         <div className={`${isMainAgentWelcome ? "shrink-0" : "sticky bottom-0 z-20"} px-2 py-1.5 sm:bottom-3 sm:px-6 sm:py-3`}>
           <div className="relative mx-auto w-full min-w-0 max-w-3xl">
-            {showScrollDown && !loading && !isMainAgentWelcome && (
-              <button
-                type="button"
-                onClick={() => messagesScrollRef.current?.scrollTo({
-                  top: messagesScrollRef.current.scrollHeight,
-                  behavior: "smooth",
-                })}
-                className="absolute bottom-full left-1/2 mb-2 flex h-9 w-9 -translate-x-1/2 items-center justify-center rounded-full border border-neutral-700 bg-neutral-900 text-neutral-200 shadow-lg hover:bg-neutral-800"
-                aria-label="Scroll to latest message"
-                title="Scroll to latest message"
-              >
-                <ChevronDown size={18} aria-hidden="true" />
-              </button>
-            )}
-            <div className="rounded-3xl border border-neutral-800 bg-neutral-900/95 p-1.5 transition-colors focus-within:border-neutral-600 shadow-[0_16px_48px_rgba(0,0,0,0.45)] backdrop-blur-2xl sm:p-2">
+            <div className="rounded-3xl border border-white/10 bg-neutral-900/95 p-2 shadow-[0_16px_48px_rgba(0,0,0,0.45)] backdrop-blur-2xl transition-colors focus-within:border-white/25">
                 {showImageLoginPrompt && authReady && !hasSession && (
                   <div className="mb-1 flex items-center gap-3 rounded-xl border border-fuchsia-500/30 bg-fuchsia-950/30 px-3 py-2.5" role="alert">
                     <div className="min-w-0 flex-1">
@@ -6420,8 +5967,8 @@ export default function ChatWindow() {
                     )}
                   </div>
                 </div>}
-                <div className="flex min-w-0 items-end gap-1 sm:gap-2">
-                <div className="relative order-1 shrink-0 self-end" data-popover>
+                <div className="flex min-w-0 flex-wrap items-center gap-1">
+                <div className="relative order-2 shrink-0 self-center">
                   <input
                     ref={photoInputRef}
                     type="file"
@@ -6504,7 +6051,7 @@ export default function ChatWindow() {
                               });
                             }}
                             disabled={loading || isUnavailable}
-                            title={isUnavailable ? "Code writing is only available in the primary agent" : undefined}
+                            title={isUnavailable ? "Build a project is only available in the primary agent" : undefined}
                             className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-neutral-200 transition hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50"
                           >
                             <Icon
@@ -6522,7 +6069,7 @@ export default function ChatWindow() {
 
                 {isRecording || isTranscribing ? (
                   <div
-                    className="order-3 flex h-10 min-w-0 flex-1 items-center gap-2 px-1 text-sm text-neutral-300 sm:h-11 sm:gap-3 sm:px-2"
+                    className="order-1 flex h-11 min-w-0 basis-full items-center gap-2 px-3 text-sm text-neutral-300 sm:h-11 sm:gap-3 sm:px-2"
                     role="status"
                     aria-live="polite"
                   >
@@ -6548,15 +6095,16 @@ export default function ChatWindow() {
                   <textarea
                     ref={promptInputRef}
                     rows={1}
-                    className="order-3 max-h-[45dvh] min-h-10 min-w-0 flex-1 resize-none select-text overflow-y-auto bg-transparent px-1 py-2 text-sm leading-5 text-white outline-none placeholder:text-neutral-500 sm:max-h-[45vh] sm:min-h-11 sm:px-2 sm:py-3"
+                    className="order-1 max-h-[45dvh] min-h-11 min-w-0 basis-full resize-none select-text overflow-y-auto bg-transparent px-3 py-3 text-[15px] leading-6 text-white outline-none placeholder:text-neutral-500 sm:max-h-[45vh]"
                     placeholder={
                       selectedPromptAction === "code"
-                        ? "Describe the code you want to write..."
+                        ? "Describe the project you want to build..."
                         : selectedPromptAction
                           ? "Complete your prompt..."
-                          : "Ask Grod anything..."
+                          : "Ask Cavix anything..."
                     }
                     value={input}
+                    disabled={loading}
                     onChange={(event) => {
                       const nextInput = event.target.value;
                       updatePromptInput(nextInput);
@@ -6580,17 +6128,17 @@ export default function ChatWindow() {
                     onMouseUp={(event) => rememberPromptSelection(event.currentTarget)}
                     onKeyUp={(event) => rememberPromptSelection(event.currentTarget)}
                     onKeyDown={(e) => {
-                      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z") {
+                      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
                         e.preventDefault();
                         undoPromptEdit();
                         return;
                       }
-                      if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                      if (e.key === "Enter" && !e.shiftKey) {
                         e.preventDefault();
                         void sendMessage();
                       }
                     }}
-                    aria-label="Message Grod"
+                    aria-label="Message Cavix"
                   />
                 )}
 
@@ -6598,7 +6146,7 @@ export default function ChatWindow() {
                   type="button"
                   onClick={toggleVoiceInput}
                   disabled={(!hasSession && !isRecording) || loading || isStartingRecording || isTranscribing}
-                  className={`order-4 flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-colors disabled:cursor-not-allowed disabled:bg-neutral-700 disabled:text-neutral-400 sm:h-11 sm:w-11 ${isRecording ? "bg-red-500 text-white hover:bg-red-400" : "text-neutral-300 hover:bg-neutral-800 hover:text-white"}`}
+                  className={`order-6 flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-colors disabled:cursor-not-allowed disabled:bg-neutral-700 disabled:text-neutral-400 sm:h-11 sm:w-11 ${isRecording ? "bg-red-500 text-white hover:bg-red-400" : "text-neutral-300 hover:bg-neutral-800 hover:text-white"}`}
                   aria-label={isStartingRecording ? "Starting microphone" : isRecording ? "Stop recording" : "Transcribe voice input"}
                   title={isStartingRecording ? "Starting microphone" : isRecording ? "Stop recording" : "Transcribe voice input"}
                   aria-pressed={isRecording}
@@ -6611,18 +6159,19 @@ export default function ChatWindow() {
                   type="button"
                   onClick={() => setThinkMode((enabled) => !enabled)}
                   disabled={loading}
-                  className={`order-5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-50 sm:h-11 sm:w-11 ${
-                    activeThinkMode
+                  className={`order-3 flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-full px-3 text-sm sm:h-11 transition-colors disabled:cursor-not-allowed disabled:opacity-50 sm:h-11 ${
+                    thinkMode
                       ? "bg-sky-400 text-neutral-950 shadow-[0_0_16px_rgba(56,189,248,0.35)] hover:bg-sky-300"
                       : "text-neutral-300 hover:bg-neutral-800 hover:text-white"
                   }`}
                   aria-label="Think mode"
-                  aria-pressed={activeThinkMode}
-                  title="Think responses use two chats. It is also enabled automatically for very complex prompts when two chats are available."
+                  aria-pressed={thinkMode}
+                  title="Think responses use two chats and provide more detailed, carefully considered answers"
                 >
                   <BrainCircuit size={21} strokeWidth={1.8} className="rotate-90" aria-hidden="true" />
+                  Think
                 </button>
-                <div className="order-6">
+                <div className="order-5 ml-auto">
                   <AnamCallButton />
                 </div>
                 <button
@@ -6747,12 +6296,13 @@ export default function ChatWindow() {
                 )}
                 {speechError && <p className="px-3 pt-2 text-xs text-rose-300" role="alert">{speechError}</p>}
             </div>
-            <p className="mt-1.5 px-3 text-center text-xs text-neutral-500">
-              Grod can make mistakes. Check important information.{" "}
+            <p className="mt-2 px-3 text-center text-xs text-neutral-500">
+              Cavix can make mistakes. Check important information.{" "}
               {hasSession
                 ? "To save a memory, start a message with “Remember that…”"
                 : "Sign in to save personal memories."}
             </p>
+
           </div>
         </div>
         </div>
