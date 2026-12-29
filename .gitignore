@@ -1,2 +1,3 @@
-teller-ai/.env.example
-teller-ai/.env.example
+teller-ai/.env
+teller-ai/.env.*
+!teller-ai/.env.example
